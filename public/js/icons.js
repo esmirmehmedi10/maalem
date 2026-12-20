@@ -98,7 +98,7 @@ export function tradeIcon(key, className = '') {
   holder.innerHTML =
     `<svg viewBox="0 0 32 32" class="ti ${className}" fill="none" stroke="currentColor" stroke-width="2" ` +
     `stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true" focusable="false">` +
-    `<g transform="translate(${GLAZE_SHIFT} ${GLAZE_SHIFT})" fill="var(--accent, #f4b318)" stroke="none">${icon.acc}</g>` +
+    `<g transform="translate(${GLAZE_SHIFT} ${GLAZE_SHIFT})" fill="var(--accent, #1f4fd8)" stroke="none">${icon.acc}</g>` +
     `${icon.ink}</svg>`;
   return holder.firstChild;
 }

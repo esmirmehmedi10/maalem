@@ -118,7 +118,7 @@ function icon(name) {
 }
 function logoMark() {
   const span = document.createElement('span');
-  span.innerHTML = '<svg viewBox="0 0 32 32" aria-hidden="true"><rect x="6" y="6" width="20" height="20" fill="#f4b318"/><rect x="6" y="6" width="20" height="20" fill="#1f4fd8" transform="rotate(45 16 16)"/><rect x="11" y="11" width="10" height="10" fill="#14213d" transform="rotate(45 16 16)"/></svg>';
+  span.innerHTML = '<svg viewBox="0 0 32 32" aria-hidden="true"><rect x="6" y="6" width="20" height="20" fill="#3d6bff" transform="rotate(45 16 16)"/><rect x="12" y="12" width="8" height="8" fill="#ffffff" transform="rotate(45 16 16)"/></svg>';
   return span.firstChild;
 }
 
