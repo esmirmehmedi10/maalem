@@ -135,6 +135,27 @@ check('worker detail hides whatsapp when signed out', r.status === 200 && r.data
 r = await bob.req('GET', `/workers/${wid}`);
 check('worker detail shows whatsapp when signed in', r.data.worker.whatsapp === aliceIntl);
 
+// pages Google reads (server-rendered, no phone numbers)
+const page = (path) => fetch(path.startsWith('http') ? path : BASE + path, { redirect: 'manual' });
+let pg = await page(`/maalem/x-${wid}`);
+const canon = pg.headers.get('location') || '';
+check('maalem page: wrong slug redirects to the canonical one', pg.status === 301 && /\/maalem\/[a-z0-9-]+-plombier-casablanca-/.test(canon), canon);
+pg = await page(canon);
+let html = await pg.text();
+check('maalem page renders title and preview tags', pg.status === 200 && /<title>[^<]*Plombier à Casablanca|<title>[^<]*plombier à Casablanca/i.test(html) && html.includes('property="og:image"') && html.includes('application/ld+json') && html.includes(`<link rel="canonical" href="${canon}">`), html.slice(0, 400));
+check('maalem page shows no phone number', !html.includes(aliceWa) && !html.includes(aliceIntl.replace('+', '')) && !/0[67]\d{8}/.test(html.replace(/[0-9a-f-]{36}/g, '')));
+check('maalem page has its text without JavaScript', html.includes('Plombier depuis 10 ans') && !html.includes('<noscript'));
+pg = await page('/maalem/x-00000000-0000-0000-0000-000000000000');
+check('unknown maalem page is 404', pg.status === 404);
+pg = await page('/plombier/casablanca'); html = await pg.text();
+check('trade and city page lists the maalem', pg.status === 200 && html.includes(`-${wid}"`) && !html.includes('noindex'));
+pg = await page('/plombier/atlantis');
+check('unknown city page is 404', pg.status === 404);
+html = await (await page('/sitemap.xml')).text();
+check('sitemap lists the maalem and the trade pages', html.includes(`-${wid}</loc>`) && html.includes('/plombier/casablanca</loc>') && html.includes('/plombier</loc>'));
+html = await (await page('/robots.txt')).text();
+check('robots.txt points to the sitemap and keeps the API out', html.includes('Sitemap: ') && html.includes('Disallow: /api/'));
+
 // reviews
 r = await bob.req('POST', `/workers/${wid}/reviews`, { rating: 5, comment: 'Très bien' });
 check('review posted', r.status === 200);
@@ -295,6 +316,7 @@ r = await anon.req('GET', `/workers/${wid}`);
 check('suspended maalem page hidden', r.status === 404);
 r = await anon.req('GET', '/workers?trade=plumber&city=casablanca');
 check('suspended maalem not in search', !r.data.items.some((w) => w.id === wid));
+check('suspended maalem page gone for Google', (await page(`/maalem/x-${wid}`)).status === 404 && !(await (await page('/sitemap.xml')).text()).includes(wid));
 r = await admin.req('POST', `/admin/users/${wid}/unsuspend`);
 r = await alice.req('POST', '/auth/login', { email: `hassan${suffix}@test.ma`, password: 'brand new pass 9' });
 check('restored account can sign in', r.status === 200);

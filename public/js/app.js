@@ -539,7 +539,10 @@ function footer() {
       h('a', { href: '#/privacy' }, t('footer_privacy')),
       h('a', { href: '#/terms' }, t('footer_terms')),
       support ? h('a', { href: waLink(support), target: '_blank', rel: 'noopener noreferrer' }, t('footer_support')) : null),
-    h('p', { class: 'free' }, t('free_clients')));
+    h('p', { class: 'free' }, t('free_clients')),
+    S.config?.trades ? h('nav', { class: 'foot-trades', 'aria-label': t('footer_trades') },
+      h('h2', {}, S.filters.city && S.filters.city !== 'other' ? t('footer_trades_in', { c: tr('cities', S.filters.city) }) : t('footer_trades')),
+      h('ul', {}, S.config.trades.filter((k) => k !== 'other').map((k) => h('li', {}, h('a', { href: tradeHref(k, S.filters.city) }, tr('trades', k)))))) : null);
 }
 
 function page({ nav, head, body, foot = true }) {
@@ -854,7 +857,7 @@ async function workerView(id) {
     reviewForm ? [h('div', { class: 'section-head' }, h('h2', {}, t('give_review'))), reviewForm] : null,
     !isSelf && !S.me.user ? h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => requireSignin(`/w/${id}`, 'review') }, t('give_review'))) : null,
     isSelf ? null : h('div', { class: 'actions' },
-      h('button', { class: 'btn ghost', type: 'button', onclick: () => shareLink(pageUrl(id), `${t('share_text_other')} ${w.name}, ${tr('trades', w.trade)} · ${tr('cities', w.city)}`) }, icon('share'), t('share')),
+      h('button', { class: 'btn ghost', type: 'button', onclick: () => shareLink(pageUrl(w), `${t('share_text_other')} ${w.name}, ${tr('trades', w.trade)} · ${tr('cities', w.city)}`) }, icon('share'), t('share')),
       h('button', { class: 'btn text', type: 'button', onclick: () => reportSheet('worker', id) }, t('report')))];
   return page({ nav: 'home', head: pageHead(w.name, '/'), body });
 }
@@ -1529,7 +1532,35 @@ async function payView(query) {
 
 /* ---------- sharing a maalem page ---------- */
 
-const pageUrl = (id) => `${location.origin}/#/w/${id}`;
+// Readable addresses, the same as functions/_lib/seo.js builds on the server.
+const slugify = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '');
+const tradeSlug = (k) => (k && k !== 'other' ? slugify(dict.fr.trades[k]) : '');
+const citySlug = (k) => (k && k !== 'other' ? slugify(dict.fr.cities[k]) : '');
+const tradeHref = (trade, city) => (citySlug(city) ? `/${tradeSlug(trade)}/${citySlug(city)}` : `/${tradeSlug(trade)}`);
+function workerHref(w) {
+  const name = slugify(w.name);
+  const has = (part) => part && `-${name}-`.includes(`-${part}-`);
+  const words = [name, has(tradeSlug(w.trade)) ? '' : tradeSlug(w.trade), has(citySlug(w.city)) ? '' : citySlug(w.city)].filter(Boolean).join('-');
+  return `/maalem/${words ? words + '-' : ''}${w.id}`;
+}
+const pageUrl = (w) => `${location.origin}${workerHref(w)}`;
+
+// A readable address opened directly (from Google, a shared link or a QR code) maps to an app screen.
+const UUID_RE = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+function routeFromPath() {
+  const parts = location.pathname.split('/').filter(Boolean).map(decodeURIComponent);
+  if (parts[0] === 'maalem' && UUID_RE.test(parts[1] || '')) return `/w/${parts[1].match(UUID_RE)[1]}`;
+  const trade = (S.config?.trades || []).find((k) => tradeSlug(k) === parts[0]);
+  if (trade && parts.length <= 2) {
+    const city = parts[1] ? (S.config?.cities || []).find((k) => citySlug(k) === parts[1]) : '';
+    S.filters.trade = trade;
+    S.filters.q = '';
+    if (city) S.filters.city = city;
+    return '/';
+  }
+  return null;
+}
 
 // The phone's own share menu when there is one, otherwise copy the link.
 async function shareLink(url, text) {
@@ -1576,7 +1607,7 @@ async function shareView() {
   const { user, profile } = S.me;
   if (!profile) { location.hash = '/profile'; return null; }
   S.title = t('share_title');
-  const url = pageUrl(user.id);
+  const url = pageUrl({ id: user.id, name: user.name, trade: profile.trade, city: profile.city });
   const text = t('share_text');
 
   const copyBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': t('copy'), title: t('copy'), onclick: async () => {
@@ -1879,7 +1910,10 @@ function restoreForm(keep) {
 
 async function go() {
   const ticket = ++S.nav;
-  const [path, query] = (location.hash.slice(1) || '/').split('?');
+  // In-app links are #/… : once the app moves on from a readable address, go back to plain /#/….
+  if (location.pathname !== '/' && location.hash) history.replaceState(null, '', '/' + location.hash);
+  const fromPath = !location.hash && location.pathname !== '/' ? routeFromPath() : null;
+  const [path, query] = (location.hash.slice(1) || fromPath || '/').split('?');
   let view = notFoundView;
   let args = [];
   for (const [re, fn, wantsQuery] of ROUTES) {
@@ -1934,7 +1968,8 @@ function skeleton() {
 
 async function boot() {
   applyLang();
-  root.replaceChildren(skeleton());
+  // A page the server already filled in (maalem, trade, city) stays readable until the app is ready.
+  if (!root.querySelector('main.seo')) root.replaceChildren(skeleton());
   try {
     await Promise.all([loadConfig(), loadMe()]);
   } catch (e) {

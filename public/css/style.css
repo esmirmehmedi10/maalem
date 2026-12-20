@@ -617,3 +617,26 @@ a.stat:hover { border-color: var(--line-strong); }
   .poster-scan { font-size: 18pt; font-weight: 700; max-width: 150mm; }
   .poster-url { font-size: 11pt; word-break: break-all; }
 }
+
+/* ---------- server-rendered pages (maalem, trade, city) ---------- */
+.seo { display: grid; gap: var(--s4); padding-block: var(--s4) var(--s6); }
+.seo .page-top { padding: 0; }
+.seo h2 { font: 800 var(--fs-lg)/1.2 var(--font); margin-bottom: var(--s2); }
+.seo .bio { color: var(--text-2); max-width: 65ch; white-space: pre-line; }
+.seo-crumbs { color: var(--text-3); font-size: var(--fs-sm); }
+.seo-crumbs a { color: var(--text-2); }
+.seo-list, .seo-links, .seo-reviews { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--s2); }
+.seo-list .link-row { justify-content: flex-start; }
+.seo-list img { width: 56px; height: 56px; border-radius: var(--r-sm); object-fit: cover; flex-shrink: 0; }
+.seo-list .t { display: block; font-weight: 700; }
+.seo-list .s { display: block; color: var(--text-2); font-size: var(--fs-sm); }
+.seo-links { grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: var(--s1) var(--s3); }
+.seo-links a { display: inline-flex; align-items: center; min-height: 44px; color: var(--text-2); font-weight: 600; }
+.seo-reviews li { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); padding: var(--s3); }
+.seo-reviews p { margin-top: var(--s1); color: var(--text-2); }
+.seo .grid3 img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: var(--r-sm); }
+
+.foot .foot-trades { display: block; margin: 0; }
+.foot-trades h2 { font: 700 var(--fs-sm)/1.3 var(--font); color: var(--text-3); margin-bottom: var(--s1); }
+.foot-trades ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0 var(--s3); }
+.foot .foot-trades a { padding: 0; display: inline-flex; align-items: center; min-height: 44px; color: var(--text-2); font-size: var(--fs-sm); }

@@ -95,6 +95,19 @@ A suspended account is signed out, cannot sign in again, its page is hidden from
 - **Partager ma page** (Compte, or the maalem's own page): the page link to copy, buttons to send it on WhatsApp or Facebook, the phone's share menu, and a QR code to download or print as an A4 poster. The QR code is drawn in the browser by `public/js/vendor/qrcode.js` (qrcode-generator, MIT licence); nothing is sent to another service. Visitors also get a *Partager* button on every maalem page.
 - **New offers**: clients see a red count on the *Compte* tab, a "1 nouvelle offre" tag on the request, and a *Nouveau* tag on each offer that arrived since they last opened the request. An offer whose price or message is changed counts as new again.
 
+## Pages Google can read
+
+The app itself lives behind `#/…` addresses, which search engines don't index. So the worker also serves plain pages, filled in on the server:
+
+- **Each maalem:** `/maalem/<name>-<trade>-<city>-<id>`, with photos, reviews, rating and a "Contact on WhatsApp" button. If the name or trade changes, the old address redirects (301) to the new one. No phone number is ever on these pages: contact still goes through the app.
+- **Each trade, and each trade in a city:** `/plombier`, `/plombier/casablanca`, … listing the maalems (Pro first). A trade or city page with no maalem yet is marked `noindex`.
+- **`/sitemap.xml`** lists every maalem and every trade/city page that has maalems; **`/robots.txt`** points to it and keeps `/api/` out.
+- Shared links show a preview card (title, description, the latest work photo, or `public/og.png`).
+
+"Partager ma page" and the QR code now use the readable address. Old `#/w/<id>` links and QR codes already printed keep working. When someone opens one of these pages, the app starts on the same maalem or on the home page filtered to that trade and city.
+
+**After it's live:** add the site in [Google Search Console](https://search.google.com/search-console), then submit `https://<your site>/sitemap.xml` under *Sitemaps*. Pages show up in Google within days to a few weeks.
+
 ## Photos
 
 By default photos are stored in the D1 database (resized to under 900 KB in the browser), which needs no extra setup.
