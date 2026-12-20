@@ -91,14 +91,20 @@ const ICONS = {
   },
 };
 
-// Returns an <svg> element. Colour of the outline = text colour, glaze = var(--accent).
-export function tradeIcon(key, className = '') {
+// Returns a <span class="ico"> holding the <svg>. How it looks is decided by CSS through
+// document.documentElement.dataset.icons (see css/style.css, "icon styles").
+export function tradeIcon(key) {
   const icon = ICONS[key] || ICONS.other;
   const holder = document.createElement('span');
   holder.innerHTML =
-    `<svg viewBox="0 0 32 32" class="ti ${className}" fill="none" stroke="currentColor" stroke-width="2" ` +
+    `<span class="ico"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" ` +
     `stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true" focusable="false">` +
-    `<g transform="translate(${GLAZE_SHIFT} ${GLAZE_SHIFT})" fill="var(--accent, #1f4fd8)" stroke="none">${icon.acc}</g>` +
-    `${icon.ink}</svg>`;
+    `<g class="glaze" transform="translate(${GLAZE_SHIFT} ${GLAZE_SHIFT})" stroke="none">${icon.acc}</g>` +
+    `${icon.ink}</svg></span>`;
   return holder.firstChild;
 }
+
+// Temporary preview: lets the owner try the icon styles on the live site.
+export const ICON_STYLES = [
+  ['glaze', 'Current'], ['line', 'A Line'], ['badge', 'B Blue'], ['soft', 'C Soft'], ['bold', 'D Bold'],
+];

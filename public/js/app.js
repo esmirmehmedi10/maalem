@@ -1,5 +1,5 @@
 import { dict, LANGS } from './i18n.js';
-import { tradeIcon } from './icons.js';
+import { tradeIcon, ICON_STYLES } from './icons.js';
 
 /* ---------- state and helpers ---------- */
 
@@ -10,6 +10,23 @@ const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } },
 };
+function applyIconStyle(v) {
+  const ok = ICON_STYLES.some(([k]) => k === v);
+  document.documentElement.dataset.icons = ok ? v : 'glaze';
+}
+applyIconStyle(store.get('icons'));
+function iconPicker() {
+  const box = h('div', { class: 'icon-picker', role: 'group', 'aria-label': 'Icon style' });
+  const draw = () => {
+    const cur = document.documentElement.dataset.icons;
+    box.replaceChildren(...ICON_STYLES.map(([k, label]) => h('button', {
+      type: 'button', 'aria-pressed': String(cur === k),
+      onclick: () => { store.set('icons', k); applyIconStyle(k); draw(); },
+    }, label)));
+  };
+  draw();
+  return box;
+}
 const session = {
   get(k) { try { return sessionStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { sessionStorage.setItem(k, v); } catch { /* ignore */ } },
@@ -358,7 +375,7 @@ async function homeView() {
     h('h2', {}, t('workers')),
     h('span', { class: 'sub' }, [f.trade ? tr('trades', f.trade) : t('all_trades'), f.city ? tr('cities', f.city) : null].filter(Boolean).join(' · ')));
 
-  return page({ nav: 'home', head, body: [tiles, heading, list] });
+  return page({ nav: 'home', head, body: [iconPicker(), tiles, heading, list] });
 }
 
 async function jobsView() {
