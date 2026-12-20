@@ -768,7 +768,7 @@ async function joinWorkerView() {
   }
 
   stepWork();
-  return page({ nav: 'me', head: pageHead(t('offer_work'), '/join'), body: [h('p', { class: 'hint lead' }, t('join_worker_sub')), slot] });
+  return page({ nav: 'me', head: pageHead(t('join_worker'), '/join'), body: [h('p', { class: 'hint lead' }, t('join_worker_sub')), slot] });
 }
 
 
