@@ -110,6 +110,8 @@ const ICONS = {
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
   x: '<path d="M6 6l12 12M18 6 6 18"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  chevron: '<path d="M9 5l7 7-7 7"/>',
 };
 function icon(name) {
   const span = document.createElement('span');
@@ -335,7 +337,10 @@ async function homeView() {
 
   const head = h('header', { class: 'top' },
     h('div', { class: 'top-row' }, h('div', { class: 'brand' }, logoMark(), BRAND), langSwitch()),
-    h('div', { class: 'hero' }, h('h1', {}, t('hero')), h('p', {}, t('hero_sub'))),
+    h('div', { class: 'hero' }, h('h1', {}, t('hero')), h('p', {}, t('hero_sub')),
+      S.me.user ? null : h('div', { class: 'hero-cta' },
+        h('a', { class: 'btn light', href: '#/join/worker' }, t('join_worker')),
+        h('a', { class: 'btn outline-light', href: '#/join/client' }, t('join_client')))),
     h('label', { class: 'city-pick' }, h('span', { class: 'sr' }, t('f_city')),
       select(cityOptions(true), f.city, (v) => { f.city = v; store.set('city', v); S.jobFilters.city = v; S.scrollToList = true; go(); })));
 
@@ -566,7 +571,12 @@ async function postView() {
 }
 
 function afterSignin() {
-  return loadMe().then(() => {
+  return loadMe().then(async () => {
+    const pending = session.get('pendingProfile');
+    session.del('pendingProfile');
+    if (pending) {
+      try { S.me = await api('PUT', '/profile', JSON.parse(pending)); toast(t('profile_created')); } catch (e) { toast(errMsg(e), true); }
+    }
     const next = session.get('next') || '/me';
     session.del('next');
     if (location.hash === '#' + next) go(); else location.hash = next;
@@ -600,10 +610,8 @@ async function mountGoogle(box) {
   } catch { box.remove(); }
 }
 
-async function signinView() {
-  if (S.me.user) { location.hash = '/me'; return null; }
+function accountPanel(signup) {
   let tab = 'email';
-  let signup = false;
   const holder = h('div', { class: 'card form' });
   const googleBox = h('div', { class: 'google-box' });
 
@@ -626,7 +634,9 @@ async function signinView() {
     field(t('email'), email),
     field(t('password'), pw, signup ? t('pw_hint') : null),
     btn,
-    h('button', { class: 'btn text', type: 'button', onclick: () => { signup = !signup; draw(); } }, signup ? t('have_account') : t('no_account') + ' ' + t('signup')));
+    signup
+      ? h('a', { class: 'btn text', href: '#/signin' }, t('have_account'))
+      : h('a', { class: 'btn text', href: '#/join' }, t('no_account') + ' ' + t('signup')));
   }
 
   function phoneForm() {
@@ -678,13 +688,89 @@ async function signinView() {
   }
   draw();
 
-  const body = [holder];
+  const box = h('div', { class: 'stack' }, holder);
   if (S.config.googleClientId) {
-    body.push(h('div', { class: 'divider' }, t('or')), googleBox);
+    box.append(h('div', { class: 'divider' }, t('or')), googleBox);
     setTimeout(() => mountGoogle(googleBox), 0);
   }
-  return page({ nav: 'me', head: pageHead(t('signin'), null), body });
+  return box;
 }
+
+async function signinView() {
+  if (S.me.user) { location.hash = '/me'; return null; }
+  session.del('pendingProfile');
+  return page({ nav: 'me', head: pageHead(t('signin'), null), body: [accountPanel(false)] });
+}
+
+function joinCard(href, visual, title, sub) {
+  return h('a', { class: 'join-card', href },
+    visual,
+    h('span', { class: 'jc-tx' }, h('strong', {}, title), h('span', {}, sub)),
+    h('span', { class: 'jc-go flip' }, icon('chevron')));
+}
+
+async function joinView() {
+  if (S.me.user) { location.hash = '/me'; return null; }
+  session.del('pendingProfile');
+  const body = [
+    h('p', { class: 'hint lead' }, t('join_sub')),
+    joinCard('#/join/worker', tradeIcon('other'), t('join_worker'), t('join_worker_sub')),
+    joinCard('#/join/client', h('span', { class: 'ico' }, icon('search')), t('join_client'), t('join_client_sub')),
+    h('a', { class: 'btn text', href: '#/signin' }, t('have_account')),
+  ];
+  return page({ nav: 'me', head: pageHead(t('join_title'), null), body });
+}
+
+async function joinClientView() {
+  if (S.me.user) { location.hash = '/post'; return null; }
+  session.del('pendingProfile');
+  session.set('next', '/post');
+  return page({ nav: 'me', head: pageHead(t('join_client'), '/join'), body: [
+    h('p', { class: 'hint lead' }, t('join_client_sub')),
+    accountPanel(true),
+  ] });
+}
+
+async function joinWorkerView() {
+  if (S.me.user) { location.hash = '/profile'; return null; }
+  const work = { trade: S.filters.trade || S.config.trades[0], city: S.filters.city || S.config.cities[0], years: '0', whatsapp: '' };
+  const slot = h('div', { class: 'stack' });
+  const steps = (n) => h('div', { class: 'steps' },
+    h('div', { class: 'bars', 'aria-hidden': 'true' }, h('i', { class: 'on' }), h('i', { class: n === 2 ? 'on' : '' })),
+    h('span', {}, t('step_of', { a: n, b: 2 }), ' · ', n === 1 ? t('step_work') : t('step_account')));
+
+  function stepWork() {
+    const years = h('input', { type: 'number', inputmode: 'numeric', min: '0', max: '60', value: work.years });
+    const wa = h('input', { type: 'tel', inputmode: 'tel', required: true, autocomplete: 'tel', placeholder: t('phone_ph'), value: work.whatsapp });
+    slot.replaceChildren(steps(1), h('form', { class: 'card form', onsubmit: (e) => {
+      e.preventDefault();
+      work.years = years.value || '0';
+      work.whatsapp = wa.value;
+      stepAccount();
+    } },
+    field(t('f_trade'), select(tradeOptions(false), work.trade, (v) => { work.trade = v; })),
+    field(t('f_city'), select(cityOptions(false), work.city, (v) => { work.city = v; })),
+    field(t('f_years'), years),
+    field(t('f_wa'), wa),
+    h('button', { class: 'btn primary', type: 'submit' }, t('cont'))),
+    h('a', { class: 'btn text', href: '#/signin' }, t('have_account')));
+  }
+
+  function stepAccount() {
+    session.set('pendingProfile', JSON.stringify({
+      trade: work.trade, city: work.city, years: Number(work.years || 0), whatsapp: work.whatsapp, bio: '', avatar_key: null,
+    }));
+    session.set('next', '/profile');
+    slot.replaceChildren(steps(2),
+      h('button', { class: 'btn text back-link', type: 'button', onclick: stepWork }, t('back')),
+      accountPanel(true));
+    window.scrollTo(0, 0);
+  }
+
+  stepWork();
+  return page({ nav: 'me', head: pageHead(t('offer_work'), '/join'), body: [h('p', { class: 'hint lead' }, t('join_worker_sub')), slot] });
+}
+
 
 async function meView() {
   if (requireSignin('/me')) return null;
@@ -808,6 +894,9 @@ const ROUTES = [
   [/^\/j\/([\w-]+)$/, jobView],
   [/^\/post$/, postView],
   [/^\/signin$/, signinView],
+  [/^\/join$/, joinView],
+  [/^\/join\/worker$/, joinWorkerView],
+  [/^\/join\/client$/, joinClientView],
   [/^\/me$/, meView],
   [/^\/profile$/, profileView],
 ];

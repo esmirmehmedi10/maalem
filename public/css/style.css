@@ -309,3 +309,28 @@ input:focus, select:focus, textarea:focus { border-color: var(--blue); outline: 
 .with-icon .ico { --s: 24px; background: none; color: var(--ink); }
 .with-icon .ico svg { width: 100%; height: 100%; }
 .with-icon .ico .tone path { fill: var(--blue); opacity: .3; }
+
+/* ---------- sign-up pages ---------- */
+
+.stack { display: grid; gap: 14px; }
+.hero-cta { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 18px; }
+.hero-cta .btn { min-height: 48px; padding: 8px 10px; font-size: 14px; line-height: 1.25; text-align: center; }
+.btn.light { background: var(--white); color: var(--ink); }
+.btn.outline-light { background: transparent; color: var(--white); border: 1.5px solid rgba(255, 255, 255, .5); }
+
+.join-card { display: flex; align-items: center; gap: 14px; background: var(--white); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; margin-bottom: 12px; }
+.join-card:active { border-color: var(--blue); }
+.join-card .ico { --s: 56px; }
+.join-card .ico > svg { width: 52%; height: 52%; }
+.join-card .jc-tx { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.join-card strong { font-size: 17px; font-weight: 600; }
+.join-card .jc-tx span { color: var(--muted); font-size: 14px; line-height: 1.4; }
+.join-card .jc-go { color: var(--muted); display: grid; }
+.join-card .jc-go svg { width: 22px; height: 22px; }
+html[dir='rtl'] .flip svg { transform: scaleX(-1); }
+
+.steps { display: grid; gap: 8px; color: var(--muted); font-size: 14px; }
+.steps .bars { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.steps .bars i { height: 4px; border-radius: 2px; background: var(--line); }
+.steps .bars i.on { background: var(--blue); }
+.back-link { justify-self: start; text-decoration: none; padding: 0; }
