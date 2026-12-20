@@ -5,6 +5,7 @@ import {
   hashPassword, checkPassword, loadUser, requireUser, startSession, endSession, rateLimit, sha256,
 } from '../_lib/auth.js';
 import { TRADES, CITIES, PAGE_SIZE, MAX_UPLOAD_BYTES } from '../_lib/constants.js';
+import { hasContact } from '../_lib/contact.js';
 
 const routes = [];
 const route = (method, pattern, handler) => {
@@ -32,6 +33,81 @@ function filterParam(c, name, list) {
   return list.includes(v) ? v : null;
 }
 
+// Free text must not carry a phone number, e-mail or link: contact goes through Maalem's buttons.
+function clean(text) {
+  if (hasContact(text)) throw new HttpError(400, 'no_contact');
+  return text;
+}
+
+/* ---------- Pro subscription: tables, rules ---------- */
+
+const DAY = 86400;
+const TRIAL_DAYS = 30;
+const PERIOD_DAYS = 30;
+const FREE_PHOTOS = 3;
+const PRO_PHOTOS = 30;
+const price = (c) => parseInt(c.env.PRO_PRICE_DH || '49', 10) || 49;
+
+// Created on first use, so an existing database needs no manual step.
+const BILLING_SQL = [
+  `CREATE TABLE IF NOT EXISTS subscriptions (
+     user_id    TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+     pro_until  INTEGER NOT NULL DEFAULT 0,
+     pay_code   TEXT UNIQUE,
+     trial_used INTEGER NOT NULL DEFAULT 0)`,
+  // Survives account deletion: one free month per phone number, ever.
+  `CREATE TABLE IF NOT EXISTS trial_claims (phone_hash TEXT PRIMARY KEY, created_at INTEGER NOT NULL)`,
+  // "I have paid" notices from maalems, waiting for an admin to check the bank or agency.
+  `CREATE TABLE IF NOT EXISTS payment_claims (
+     id TEXT PRIMARY KEY, user_id TEXT NOT NULL, code TEXT NOT NULL, method TEXT NOT NULL,
+     status TEXT NOT NULL DEFAULT 'pending', created_at INTEGER NOT NULL, handled_at INTEGER)`,
+  `CREATE INDEX IF NOT EXISTS idx_claims_status ON payment_claims(status, created_at)`,
+  // Confirmed payments, kept even if the account is deleted.
+  `CREATE TABLE IF NOT EXISTS payments (
+     id TEXT PRIMARY KEY, user_id TEXT NOT NULL, code TEXT NOT NULL, months INTEGER NOT NULL,
+     amount INTEGER NOT NULL, admin_id TEXT NOT NULL, created_at INTEGER NOT NULL)`,
+];
+let billingReady = null;
+function ensureBilling(c) {
+  billingReady ||= c.env.DB.batch(BILLING_SQL.map((q) => c.env.DB.prepare(q))).catch((e) => { billingReady = null; throw e; });
+  return billingReady;
+}
+
+async function proUntil(c, userId) {
+  const row = await first(c, 'SELECT pro_until FROM subscriptions WHERE user_id = ?', userId);
+  return row?.pro_until || 0;
+}
+const isPro = async (c, userId) => (await proUntil(c, userId)) > nowSec();
+
+const CODE_CHARS = 'ACDEFGHJKMNPQRTUVWXY34679';
+async function payCode(c, userId) {
+  const row = await first(c, 'SELECT pay_code FROM subscriptions WHERE user_id = ?', userId);
+  if (row?.pay_code) return row.pay_code;
+  for (let i = 0; i < 8; i++) {
+    const bytes = crypto.getRandomValues(new Uint8Array(5));
+    const code = 'MLM-' + [...bytes].map((b) => CODE_CHARS[b % CODE_CHARS.length]).join('');
+    try {
+      await run(c, `INSERT INTO subscriptions(user_id, pay_code) VALUES(?, ?)
+                    ON CONFLICT(user_id) DO UPDATE SET pay_code = excluded.pay_code WHERE pay_code IS NULL`, userId, code);
+      const again = await first(c, 'SELECT pay_code FROM subscriptions WHERE user_id = ?', userId);
+      if (again?.pay_code) return again.pay_code;
+    } catch { /* code taken: try another */ }
+  }
+  throw new HttpError(500, 'server');
+}
+
+function isAdmin(c) {
+  if (!c.user || !c.env.ADMINS) return false;
+  return String(c.env.ADMINS).split(',').map((x) => x.trim()).filter(Boolean).some((x) => {
+    if (x.includes('@')) return c.user.email && x.toLowerCase() === c.user.email.toLowerCase();
+    try { return normPhone(x) === c.user.phone; } catch { return false; }
+  });
+}
+function requireAdmin(c) {
+  requireUser(c);
+  if (!isAdmin(c)) throw new HttpError(403, 'forbidden');
+}
+
 /* ---------- config ---------- */
 
 route('GET', '/config', async (c) => ({
@@ -39,6 +115,7 @@ route('GET', '/config', async (c) => ({
   phone: Boolean(c.env.TWILIO_ACCOUNT_SID || c.env.DEV_MODE === '1'),
   // Optional WhatsApp number for the help links (SUPPORT_WHATSAPP in wrangler.toml [vars]).
   support: supportNumber(c.env.SUPPORT_WHATSAPP),
+  pro: { price: price(c), trialDays: TRIAL_DAYS, freePhotos: FREE_PHOTOS, proPhotos: PRO_PHOTOS },
   trades: TRADES,
   cities: CITIES,
 }));
@@ -59,7 +136,7 @@ function readIdentifier(v) {
 route('POST', '/auth/register', async (c) => {
   await rateLimit(c, `reg:${c.ip}`, 10, 3600);
   const b = await readJson(c.request);
-  const name = str(b.name, { min: 2, max: 60 });
+  const name = clean(str(b.name, { min: 2, max: 60 }));
   // Either an email or a phone number: many workers have no email they use.
   const { email = null, phone = null } = b.email !== undefined ? { email: normEmail(b.email) } : readIdentifier(b.phone ?? b.id);
   const password = str(b.password, { min: 8, max: 200, trim: false });
@@ -159,7 +236,7 @@ route('POST', '/auth/phone/verify', async (c) => {
   let u = await first(c, 'SELECT id FROM users WHERE phone = ?', phone);
   if (!u) {
     if (b.name === undefined || b.name === '') return { needs_name: true }; // code stays valid
-    const name = str(b.name, { min: 2, max: 60 });
+    const name = clean(str(b.name, { min: 2, max: 60 }));
     const id = crypto.randomUUID();
     await run(c, 'INSERT INTO users(id, name, phone, created_at) VALUES(?,?,?,?)', id, name, phone, nowSec());
     u = { id };
@@ -178,10 +255,13 @@ async function meBody(c) {
   const portfolio = profile
     ? await all(c, 'SELECT id, image_key, caption FROM portfolio WHERE user_id = ? ORDER BY created_at DESC', c.user.id)
     : [];
+  const until = profile ? await proUntil(c, c.user.id) : 0;
   return {
     user: { id: c.user.id, name: c.user.name, email: c.user.email, phone: c.user.phone },
     profile,
     portfolio,
+    pro: { active: until > nowSec(), until },
+    isAdmin: isAdmin(c),
   };
 }
 
@@ -190,7 +270,7 @@ route('GET', '/me', async (c) => meBody(c));
 route('PUT', '/me', async (c) => {
   requireUser(c);
   const b = await readJson(c.request);
-  await run(c, 'UPDATE users SET name = ? WHERE id = ?', str(b.name, { min: 2, max: 60 }), c.user.id);
+  await run(c, 'UPDATE users SET name = ? WHERE id = ?', clean(str(b.name, { min: 2, max: 60 })), c.user.id);
   return { ok: true };
 });
 
@@ -199,7 +279,7 @@ route('PUT', '/profile', async (c) => {
   const b = await readJson(c.request);
   const trade = oneOf(b.trade, TRADES);
   const city = oneOf(b.city, CITIES);
-  const bio = optStr(b.bio, { max: 600 });
+  const bio = clean(optStr(b.bio, { max: 600 }));
   const years = int(b.years ?? 0, { min: 0, max: 60 });
   const whatsapp = normPhone(b.whatsapp);
   const avatar = ownImage(c, b.avatar_key);
@@ -219,9 +299,11 @@ route('POST', '/portfolio', async (c) => {
   const b = await readJson(c.request);
   const key = ownImage(c, b.image_key);
   if (!key) throw new HttpError(400, 'invalid_input');
-  const caption = optStr(b.caption, { max: 120 });
+  const caption = clean(optStr(b.caption, { max: 120 }));
   const count = await first(c, 'SELECT COUNT(*) n FROM portfolio WHERE user_id = ?', c.user.id);
-  if (count.n >= 30) throw new HttpError(400, 'invalid_input');
+  const pro = await isPro(c, c.user.id);
+  if (count.n >= PRO_PHOTOS) throw new HttpError(400, 'invalid_input');
+  if (!pro && count.n >= FREE_PHOTOS) throw new HttpError(403, 'need_pro');
   const id = crypto.randomUUID();
   await run(c, 'INSERT INTO portfolio(id, user_id, image_key, caption, created_at) VALUES(?,?,?,?,?)',
     id, c.user.id, key, caption, nowSec());
@@ -254,14 +336,15 @@ route('GET', '/workers', async (c) => {
   const p = page(c);
   const rows = await all(c,
     `SELECT p.user_id AS id, u.name, p.trade, p.city, p.years, p.verified, p.avatar_key,
+            CASE WHEN COALESCE(s.pro_until, 0) > ? THEN 1 ELSE 0 END AS pro,
             ${RATING} AS rating, ${RCOUNT} AS review_count,
             (SELECT image_key FROM portfolio WHERE user_id = p.user_id ORDER BY created_at DESC LIMIT 1) AS cover,
             (SELECT COUNT(*) FROM portfolio WHERE user_id = p.user_id) AS photo_count
-       FROM profiles p JOIN users u ON u.id = p.user_id
+       FROM profiles p JOIN users u ON u.id = p.user_id LEFT JOIN subscriptions s ON s.user_id = p.user_id
        ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-      ORDER BY p.verified DESC, review_count DESC, photo_count DESC, p.created_at DESC
+      ORDER BY pro DESC, p.verified DESC, review_count DESC, photo_count DESC, p.created_at DESC
       LIMIT ? OFFSET ?`,
-    ...args, PAGE_SIZE + 1, p * PAGE_SIZE);
+    nowSec(), ...args, PAGE_SIZE + 1, p * PAGE_SIZE);
   return { items: rows.slice(0, PAGE_SIZE), hasMore: rows.length > PAGE_SIZE };
 });
 
@@ -272,8 +355,10 @@ route('GET', '/workers/:id', async (c) => {
             ${c.user ? 'p.whatsapp' : 'NULL'} AS whatsapp, ${RATING} AS rating, ${RCOUNT} AS review_count
        FROM profiles p JOIN users u ON u.id = p.user_id WHERE p.user_id = ?`, id);
   if (!w) throw new HttpError(404, 'not_found');
+  w.pro = await isPro(c, id);
+  // A lapsed Pro keeps their photos stored, but the public page shows the free number.
   const portfolio = await all(c,
-    'SELECT id, image_key, caption FROM portfolio WHERE user_id = ? ORDER BY created_at DESC LIMIT 30', id);
+    'SELECT id, image_key, caption FROM portfolio WHERE user_id = ? ORDER BY created_at DESC LIMIT ?', id, w.pro ? PRO_PHOTOS : FREE_PHOTOS);
   const reviews = await all(c,
     `SELECT r.id, r.rating, r.comment, r.created_at, u.name
        FROM reviews r JOIN users u ON u.id = r.user_id
@@ -290,7 +375,7 @@ route('POST', '/workers/:id/reviews', async (c) => {
   await rateLimit(c, `review:${c.user.id}`, 10, 86400);
   const b = await readJson(c.request);
   const rating = int(b.rating, { min: 1, max: 5 });
-  const comment = optStr(b.comment, { max: 500 });
+  const comment = clean(optStr(b.comment, { max: 500 }));
   await run(c,
     `INSERT INTO reviews(id, worker_id, user_id, rating, comment, created_at) VALUES(?,?,?,?,?,?)
      ON CONFLICT(worker_id, user_id) DO UPDATE SET rating = excluded.rating, comment = excluded.comment`,
@@ -326,8 +411,8 @@ route('POST', '/jobs', async (c) => {
     id: crypto.randomUUID(),
     trade: oneOf(b.trade, TRADES),
     city: oneOf(b.city, CITIES),
-    title: str(b.title, { min: 4, max: 100 }),
-    description: optStr(b.description, { max: 1500 }),
+    title: clean(str(b.title, { min: 4, max: 100 })),
+    description: clean(optStr(b.description, { max: 1500 })),
     budget: optInt(b.budget, { min: 1, max: 10_000_000 }),
     urgent: b.urgent ? 1 : 0,
     image: ownImage(c, b.image_key),
@@ -360,7 +445,8 @@ route('GET', '/jobs/:id', async (c) => {
   }
   const hasProfile = c.user ? Boolean(await first(c, 'SELECT 1 FROM profiles WHERE user_id = ?', c.user.id)) : false;
   delete job.owner_id;
-  return { job, isOwner, offers, myOffer, canOffer: Boolean(c.user) && hasProfile && !isOwner, hasProfile };
+  const pro = hasProfile ? await isPro(c, c.user.id) : false;
+  return { job, isOwner, offers, myOffer, canOffer: Boolean(c.user) && hasProfile && !isOwner, hasProfile, isPro: pro };
 });
 
 route('POST', '/jobs/:id/offers', async (c) => {
@@ -371,10 +457,12 @@ route('POST', '/jobs/:id/offers', async (c) => {
   if (job.user_id === c.user.id) throw new HttpError(403, 'own_job');
   if (job.status !== 'open') throw new HttpError(409, 'job_closed');
   if (!(await first(c, 'SELECT 1 FROM profiles WHERE user_id = ?', c.user.id))) throw new HttpError(403, 'need_profile');
+  // Answering clients' requests is what Pro pays for.
+  if (!(await isPro(c, c.user.id))) throw new HttpError(403, 'need_pro');
   await rateLimit(c, `offer:${c.user.id}`, 50, 86400);
   const b = await readJson(c.request);
   const price = int(b.price, { min: 1, max: 10_000_000 });
-  const message = optStr(b.message, { max: 500 });
+  const message = clean(optStr(b.message, { max: 500 }));
   await run(c,
     `INSERT INTO offers(id, job_id, user_id, price, message, created_at) VALUES(?,?,?,?,?,?)
      ON CONFLICT(job_id, user_id) DO UPDATE SET price = excluded.price, message = excluded.message`,
@@ -401,6 +489,123 @@ route('GET', '/my/offers', async (c) => {
     `SELECT o.id, o.price, o.created_at, j.id AS job_id, j.title, j.trade, j.city, j.status
        FROM offers o JOIN jobs j ON j.id = o.job_id
       WHERE o.user_id = ? ORDER BY o.created_at DESC LIMIT 50`, c.user.id) };
+});
+
+/* ---------- billing (maalems) ---------- */
+
+async function requireWorker(c) {
+  requireUser(c);
+  const profile = await first(c, 'SELECT whatsapp FROM profiles WHERE user_id = ?', c.user.id);
+  if (!profile) throw new HttpError(403, 'need_profile');
+  return profile;
+}
+const trialHashes = async (c, profile) => {
+  const phones = [...new Set([profile.whatsapp, c.user.phone].filter(Boolean))];
+  return Promise.all(phones.map((ph) => sha256('trial:' + ph)));
+};
+
+route('GET', '/billing', async (c) => {
+  const profile = await requireWorker(c);
+  const code = await payCode(c, c.user.id);
+  const sub = await first(c, 'SELECT pro_until, trial_used FROM subscriptions WHERE user_id = ?', c.user.id);
+  let trialAvailable = !sub?.trial_used;
+  if (trialAvailable) {
+    for (const hsh of await trialHashes(c, profile)) {
+      if (await first(c, 'SELECT 1 FROM trial_claims WHERE phone_hash = ?', hsh)) { trialAvailable = false; break; }
+    }
+  }
+  const pending = await first(c,
+    `SELECT method, created_at FROM payment_claims WHERE user_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 1`, c.user.id);
+  const pay = {
+    rib: c.env.PAY_RIB || null,
+    bank: c.env.PAY_BANK || null,
+    name: c.env.PAY_NAME || null,
+  };
+  return {
+    code, price: price(c), trialDays: TRIAL_DAYS, periodDays: PERIOD_DAYS,
+    pro: { active: (sub?.pro_until || 0) > nowSec(), until: sub?.pro_until || 0 },
+    trialAvailable, pending, pay: pay.name ? pay : null,
+  };
+});
+
+route('POST', '/billing/trial', async (c) => {
+  const profile = await requireWorker(c);
+  await payCode(c, c.user.id);
+  const sub = await first(c, 'SELECT pro_until, trial_used FROM subscriptions WHERE user_id = ?', c.user.id);
+  const hashes = await trialHashes(c, profile);
+  if (sub?.trial_used) throw new HttpError(409, 'trial_used');
+  for (const hsh of hashes) {
+    if (await first(c, 'SELECT 1 FROM trial_claims WHERE phone_hash = ?', hsh)) throw new HttpError(409, 'trial_used');
+  }
+  const t = nowSec();
+  const until = Math.max(sub?.pro_until || 0, t) + TRIAL_DAYS * DAY;
+  await c.env.DB.batch([
+    ...hashes.map((hsh) => c.env.DB.prepare('INSERT OR IGNORE INTO trial_claims(phone_hash, created_at) VALUES(?, ?)').bind(hsh, t)),
+    c.env.DB.prepare('UPDATE subscriptions SET pro_until = ?, trial_used = 1 WHERE user_id = ?').bind(until, c.user.id),
+  ]);
+  return { ok: true, until };
+});
+
+route('POST', '/billing/claim', async (c) => {
+  await requireWorker(c);
+  await rateLimit(c, `claim:${c.user.id}`, 5, 86400);
+  const b = await readJson(c.request);
+  const method = oneOf(b.method, ['bank', 'cash']);
+  const code = await payCode(c, c.user.id);
+  await run(c, `INSERT INTO payment_claims(id, user_id, code, method, created_at) VALUES(?,?,?,?,?)`,
+    crypto.randomUUID(), c.user.id, code, method, nowSec());
+  return { ok: true, code };
+});
+
+/* ---------- admin: confirm payments ---------- */
+
+const ADMIN_WORKER = `SELECT u.id, u.name, u.phone, u.email, p.whatsapp, p.trade, p.city, s.pay_code AS code, COALESCE(s.pro_until, 0) AS pro_until
+  FROM users u JOIN profiles p ON p.user_id = u.id LEFT JOIN subscriptions s ON s.user_id = u.id`;
+
+route('GET', '/admin/claims', async (c) => {
+  requireAdmin(c);
+  const claims = await all(c,
+    `SELECT k.id, k.method, k.created_at, k.code, w.* FROM payment_claims k
+       JOIN (${ADMIN_WORKER}) w ON w.id = k.user_id
+      WHERE k.status = 'pending' ORDER BY k.created_at ASC LIMIT 100`);
+  const recent = await all(c,
+    `SELECT y.code, y.months, y.amount, y.created_at, u.name FROM payments y LEFT JOIN users u ON u.id = y.user_id
+      ORDER BY y.created_at DESC LIMIT 20`);
+  return { claims, recent, price: price(c) };
+});
+
+route('GET', '/admin/lookup', async (c) => {
+  requireAdmin(c);
+  const code = (c.url.searchParams.get('code') || '').trim().toUpperCase();
+  if (!/^MLM-[A-Z0-9]{5}$/.test(code)) throw new HttpError(400, 'invalid_input');
+  const w = await first(c, `${ADMIN_WORKER} WHERE s.pay_code = ?`, code);
+  if (!w) throw new HttpError(404, 'not_found');
+  return { worker: w };
+});
+
+route('POST', '/admin/activate', async (c) => {
+  requireAdmin(c);
+  const b = await readJson(c.request);
+  const code = str(b.code, { min: 9, max: 9 }).toUpperCase();
+  const months = int(b.months, { min: 1, max: 12 });
+  const sub = await first(c, 'SELECT user_id, pro_until FROM subscriptions WHERE pay_code = ?', code);
+  if (!sub) throw new HttpError(404, 'not_found');
+  const t = nowSec();
+  const until = Math.max(sub.pro_until || 0, t) + months * PERIOD_DAYS * DAY;
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE subscriptions SET pro_until = ? WHERE user_id = ?').bind(until, sub.user_id),
+    c.env.DB.prepare('INSERT INTO payments(id, user_id, code, months, amount, admin_id, created_at) VALUES(?,?,?,?,?,?,?)')
+      .bind(crypto.randomUUID(), sub.user_id, code, months, months * price(c), c.user.id, t),
+    c.env.DB.prepare(`UPDATE payment_claims SET status = 'done', handled_at = ? WHERE user_id = ? AND status = 'pending'`).bind(t, sub.user_id),
+  ]);
+  return { ok: true, until };
+});
+
+route('POST', '/admin/claims/:id/reject', async (c) => {
+  requireAdmin(c);
+  const r = await run(c, `UPDATE payment_claims SET status = 'rejected', handled_at = ? WHERE id = ? AND status = 'pending'`, nowSec(), c.params[0]);
+  if (!r.meta.changes) throw new HttpError(404, 'not_found');
+  return { ok: true };
 });
 
 /* ---------- reports ---------- */
@@ -499,6 +704,7 @@ export async function onRequest({ request, env, params }) {
     }
 
     await loadUser(c);
+    await ensureBilling(c);
 
     if (method === 'GET' && path.startsWith('/img/')) return await serveImage(c, path.slice(5));
 

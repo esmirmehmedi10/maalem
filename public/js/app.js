@@ -52,6 +52,7 @@ const tr = (kind, key) => dict[S.lang][kind]?.[key] ?? key;
 const trIn = (lang, kind, key) => dict[lang][kind]?.[key] ?? key;
 const fmt = (n) => new Intl.NumberFormat(locale()).format(n);
 const money = (n) => `${fmt(n)} ${t('dh')}`;
+const fmtDate = (sec) => new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(sec * 1000));
 const otherLang = () => (S.lang === 'ar' ? 'fr' : 'ar');
 
 function ago(sec) {
@@ -130,6 +131,10 @@ const ICONS = {
   megaphone: '<path d="M3 10v4a1 1 0 0 0 1 1h3l8 4V5L7 9H4a1 1 0 0 0-1 1z"/><path d="M18.5 9a4 4 0 0 1 0 6"/>',
   grid: '<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>',
   minus: '<path d="M5 12h14"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
+  spark: '<path d="M12 3l2.2 5.6L20 11l-5.8 2.4L12 19l-2.2-5.6L4 11l5.8-2.4z"/>',
+  bank: '<path d="M3 10h18L12 4zM5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18"/>',
+  cash: '<rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6.5 9.5v.01M17.5 14.5v.01"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/>',
   moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
   photo: '<rect x="3" y="5" width="18" height="15" rx="1.5"/><circle cx="9" cy="10.5" r="2"/><path d="m21 17-5-5-9 8"/>',
@@ -271,6 +276,20 @@ const needId = (v) => (!v ? 'err_required' : (v.includes('@') ? (EMAIL_RE.test(v
 const minLen = (n, key) => (v) => (!v ? 'err_required' : v.length < n ? key : null);
 const optNumber = (v) => (!v || /^\d+$/.test(v) ? null : 'err_number');
 const needNumber = (v) => (!v ? 'err_required' : /^\d+$/.test(v) ? null : 'err_number');
+
+// Same rule as the server (functions/_lib/contact.js): no phone numbers, e-mails or links in free text.
+const CONTACT_NUM = /(?:\+|00)?\d(?:[\s.\-()/_]{0,3}\d){7,}/g;
+const CONTACT_LINK = /(?:https?:\/\/|www\.|wa\.me|t\.me|\b[\w-]+\.(?:com|ma|net|org|me|io|fr|co|app|link)\b)|[\w.+-]+@[\w-]+\.[a-z]{2,}|(?:^|\s)@[\w.]{3,}/i;
+function hasContact(text) {
+  const s = String(text || '').replace(/[\u0660-\u0669]/g, (d) => d.charCodeAt(0) - 0x0660).replace(/[\u06F0-\u06F9]/g, (d) => d.charCodeAt(0) - 0x06F0);
+  for (const m of s.match(CONTACT_NUM) || []) {
+    const d = m.replace(/\D/g, '');
+    if (d.length >= 10 || (d.length === 9 && /^[5-7]/.test(d))) return true;
+  }
+  return CONTACT_LINK.test(s);
+}
+const noContact = (v) => (hasContact(v) ? 'err_no_contact' : null);
+const allOf = (...checks) => (v) => checks.reduce((err, check) => err || check(v), null);
 
 // Shows a server error next to the field it concerns when we know which one, else at the top of the form.
 function showApiErr(form, e, fieldFor = {}) {
@@ -572,6 +591,7 @@ function workerCard(w) {
       h('div', { class: 'who' },
         h('strong', { dir: 'auto' }, w.name),
         h('span', { class: 'facts-line' },
+          w.pro ? h('span', { class: 'tag pro' }, t('plan_pro')) : null,
           w.verified ? h('span', { class: 'with-icon' }, icon('shield'), t('verified')) : null,
           w.years ? h('span', {}, tp('years', w.years)) : null)),
       ratingBits(w.rating, w.review_count)));
@@ -778,6 +798,7 @@ async function workerView(id) {
         h('div', { class: 'tag trade' }, tradeIcon(w.trade), tr('trades', w.trade)),
         h('p', { class: 'where with-icon', style: 'margin-top:8px' }, icon('pin'), tr('cities', w.city)))),
     h('div', { class: 'facts' },
+      w.pro ? h('span', { class: 'tag pro' }, t('plan_pro')) : null,
       w.verified ? h('button', { class: 'tag verified', type: 'button', onclick: verifiedSheet, 'aria-haspopup': 'dialog' }, icon('shield'), t('verified')) : null,
       ratingBits(w.rating, w.review_count),
       w.years ? h('span', {}, tp('years', w.years)) : null),
@@ -816,6 +837,7 @@ async function workerView(id) {
       e.preventDefault();
       formErr(reviewForm, null);
       if (!rating) { formErr(reviewForm, t('review_need_rating')); stars.firstChild.focus(); return; }
+      if (!validate(reviewForm, [[comment, noContact]])) return;
       try { await busy(sendBtn, () => api('POST', `/workers/${id}/reviews`, { rating, comment: comment.value })); toast(t('review_saved')); go(); } catch (err) { formErr(reviewForm, errMsg(err)); }
     } }, ratingField, field(t('your_comment'), comment), sendBtn);
   }
@@ -833,7 +855,7 @@ async function jobView(id) {
     if (e.code === 'not_found') return goneView('jobs', t('job_gone'), '#/jobs', t('see_jobs'));
     return page({ nav: 'jobs', head: pageHead(t('jobs'), '/jobs'), body: errorBox(e, go) });
   }
-  const { job: j, isOwner, offers, myOffer, canOffer, hasProfile } = data;
+  const { job: j, isOwner, offers, myOffer, canOffer, hasProfile, isPro } = data;
   S.title = j.title;
 
   const info = h('div', {},
@@ -878,6 +900,9 @@ async function jobView(id) {
   } else if (!hasProfile) {
     offerArea = h('div', { class: 'cta-band', style: 'margin-top:24px' }, h('p', {}, t('offer_need_profile')),
       h('a', { class: 'btn primary', href: '#/profile' }, t('create_profile')));
+  } else if (canOffer && !isPro) {
+    offerArea = h('div', { class: 'cta-band', style: 'margin-top:24px' }, h('p', {}, t('offer_need_pro')),
+      h('a', { class: 'btn primary', href: '#/pro' }, t('see_pro')));
   } else if (canOffer) {
     const price = h('input', { type: 'text', inputmode: 'numeric', name: 'price', autocomplete: 'off' });
     const msg = h('textarea', { maxlength: '500', name: 'message' });
@@ -885,8 +910,8 @@ async function jobView(id) {
     const btn = h('button', { class: 'btn primary', type: 'submit' }, myOffer ? t('update_offer') : t('send_offer'));
     const form = h('form', { class: 'card form', novalidate: true, onsubmit: async (e) => {
       e.preventDefault();
-      if (!validate(form, [[price, needNumber]])) return;
-      try { await busy(btn, () => api('POST', `/jobs/${id}/offers`, { price: Number(price.value), message: msg.value })); toast(t('offer_sent')); go(); } catch (err) { showApiErr(form, err, { invalid_input: price }); }
+      if (!validate(form, [[price, needNumber], [msg, noContact]])) return;
+      try { await busy(btn, () => api('POST', `/jobs/${id}/offers`, { price: Number(price.value), message: msg.value })); toast(t('offer_sent')); go(); } catch (err) { showApiErr(form, err, { invalid_input: price, no_contact: msg }); }
     } }, field(t('f_price'), price), field(t('f_message'), msg), btn);
     offerArea = h('section', {}, h('div', { class: 'section-head' }, h('h2', {}, myOffer ? t('your_offer') : t('send_offer'))), form);
   }
@@ -919,7 +944,7 @@ async function postView(query) {
   const btn = h('button', { class: 'btn primary block', type: 'submit' }, icon('megaphone'), t('publish'));
   const form = h('form', { class: 'card form', novalidate: true, onsubmit: async (e) => {
     e.preventDefault();
-    if (!validate(form, [[tradeSel, needChoice], [citySel, needChoice], [title, minLen(4, 'err_title_short')], [budget, optNumber]])) return;
+    if (!validate(form, [[tradeSel, needChoice], [citySel, needChoice], [title, allOf(minLen(4, 'err_title_short'), noContact)], [desc, noContact], [budget, optNumber]])) return;
     const body = {
       trade, city, title: title.value.trim(), description: desc.value,
       budget: budget.value ? Number(budget.value) : null, urgent: urgent.checked, image_key: imageKey,
@@ -1016,7 +1041,7 @@ function accountPanel(signup, { prefill = '' } = {}) {
     const form = h('form', { class: 'form', novalidate: true, onsubmit: async (e) => {
       e.preventDefault();
       const rules = [[id, needId], [pw, signup ? minLen(8, 'err_pw_short') : need]];
-      if (signup) rules.unshift([name, minLen(2, 'err_name_short')]);
+      if (signup) rules.unshift([name, allOf(minLen(2, 'err_name_short'), noContact)]);
       if (!validate(form, rules)) return;
       const ident = id.value.trim();
       try {
@@ -1058,7 +1083,7 @@ function accountPanel(signup, { prefill = '' } = {}) {
         } catch (err) { showApiErr(form, err, { invalid_input: phone }); }
         return;
       }
-      if (!validate(form, [[code, (v) => (/^\d{6}$/.test(v) ? null : 'err_otp_invalid')], ...(nameField.hidden ? [] : [[name, minLen(2, 'err_name_short')]])])) return;
+      if (!validate(form, [[code, (v) => (/^\d{6}$/.test(v) ? null : 'err_otp_invalid')], ...(nameField.hidden ? [] : [[name, allOf(minLen(2, 'err_name_short'), noContact)]])])) return;
       try {
         const out = await busy(btn, () => api('POST', '/auth/phone/verify', { phone: phone.value, code: code.value, name: name.value }));
         if (out.needs_name) {
@@ -1142,6 +1167,12 @@ async function joinClientView() {
     h('p', { style: 'margin-top:16px' }, h('a', { href: '#/signin' }, t('have_account')))) });
 }
 
+function stepsBar(n, total, label) {
+  return h('div', { class: 'steps' },
+    h('div', { class: 'bars', 'aria-hidden': 'true' }, Array.from({ length: total }, (_, i) => h('i', { class: i < n ? 'on' : '' }))),
+    h('span', {}, t('step_of', { a: fmt(n), b: fmt(total) }), ' · ', label));
+}
+
 async function joinWorkerView() {
   if (S.me.user) { location.hash = '/profile'; return null; }
   S.title = t('join_worker');
@@ -1149,9 +1180,7 @@ async function joinWorkerView() {
   const work = saved || { trade: S.filters.trade || '', city: S.filters.city || '', years: '', whatsapp: '', step: 1 };
   const keep = () => session.set('joinWork', JSON.stringify(work));
   const slot = h('div', { class: 'stack' });
-  const steps = (n) => h('div', { class: 'steps' },
-    h('div', { class: 'bars', 'aria-hidden': 'true' }, h('i', { class: 'on' }), h('i', { class: n === 2 ? 'on' : '' })),
-    h('span', {}, t('step_of', { a: fmt(n), b: fmt(2) }), ' · ', n === 1 ? t('step_work') : t('step_account')));
+  const steps = (n) => stepsBar(n, 3, n === 1 ? t('step_work') : t('step_account'));
 
   function stepWork() {
     work.step = 1; keep();
@@ -1179,7 +1208,7 @@ async function joinWorkerView() {
     session.set('pendingProfile', JSON.stringify({
       trade: work.trade, city: work.city, years: Number(work.years || 0), whatsapp: work.whatsapp, bio: '', avatar_key: null,
     }));
-    session.set('next', '/profile');
+    session.set('next', '/pro?new=1');
     slot.replaceChildren(steps(2),
       h('button', { class: 'btn ghost small', type: 'button', onclick: stepWork, style: 'justify-self:start' }, h('span', { class: 'flip' }, icon('back')), t('back')),
       accountPanel(true, { prefill: work.whatsapp }));
@@ -1202,10 +1231,15 @@ async function meView() {
   const workerBlock = profile
     ? h('div', {},
       h('a', { class: 'link-row', href: `#/w/${user.id}` }, h('div', {}, h('div', { class: 't' }, t('view_page')), h('div', { class: 's' }, `${tr('trades', profile.trade)} · ${tr('cities', profile.city)}`)), h('span', { class: 'flip' }, icon('chevron'))),
-      h('a', { class: 'link-row', href: '#/profile' }, h('div', { class: 't' }, t('edit_profile')), h('span', { class: 'flip' }, icon('chevron'))))
+      h('a', { class: 'link-row', href: '#/profile' }, h('div', { class: 't' }, t('edit_profile')), h('span', { class: 'flip' }, icon('chevron'))),
+      h('a', { class: 'link-row', href: '#/pro' },
+        h('div', {}, h('div', { class: 't' }, t('my_plan')),
+          h('div', { class: 's' }, S.me.pro?.active ? t('pro_until', { d: fmtDate(S.me.pro.until) }) : t('plan_free_sub'))),
+        h('span', { class: 'flip' }, icon('chevron'))))
     : h('div', { class: 'cta-band' }, h('h3', {}, t('offer_work')), h('p', {}, t('offer_work_sub')), h('a', { class: 'btn primary', href: '#/profile' }, t('create_profile')));
 
   const body = [
+    S.me.isAdmin ? h('a', { class: 'link-row', href: '#/admin', style: 'margin-bottom:8px' }, h('div', { class: 't' }, t('admin_title')), h('span', { class: 'flip' }, icon('chevron'))) : null,
     workerBlock,
     h('div', { class: 'section-head' }, h('h2', {}, t('my_jobs')), h('a', { class: 'btn text', href: '#/post' }, t('post_title'))),
     jobs.items.length ? h('div', { class: 'list two' }, jobs.items.map((j) => jobCard(j, true))) : h('div', { class: 'empty plain' }, h('p', {}, t('none_yet'))),
@@ -1257,14 +1291,14 @@ async function profileView() {
   const btn = h('button', { class: 'btn primary block', type: 'submit' }, t('save'));
   const form = h('form', { class: 'card form', novalidate: true, onsubmit: async (e) => {
     e.preventDefault();
-    if (!validate(form, [[tradeSel, needChoice], [citySel, needChoice], [years, optNumber], [wa, needPhone]])) return;
+    if (!validate(form, [[tradeSel, needChoice], [citySel, needChoice], [bio, noContact], [years, optNumber], [wa, needPhone]])) return;
     try {
       S.me = { ...(await busy(btn, () => api('PUT', '/profile', {
         trade: p.trade, city: p.city, bio: bio.value, years: Number(years.value || 0), whatsapp: wa.value, avatar_key: p.avatar,
       }))) };
       toast(t('saved'));
       go();
-    } catch (err) { showApiErr(form, err); }
+    } catch (err) { showApiErr(form, err, { no_contact: bio }); }
   } },
   h('div', { class: 'field' }, avatarPick),
   field(t('f_trade'), tradeSel),
@@ -1282,17 +1316,202 @@ async function profileView() {
       S.me = await api('GET', '/me');
       go();
     }, render: () => null });
+    const pro = Boolean(S.me.pro?.active);
+    const limit = pro ? S.config.pro.proPhotos : S.config.pro.freePhotos;
+    const full = items.length >= limit;
     gallery = h('section', {},
-      h('div', { class: 'section-head' }, h('h2', {}, t('portfolio'))),
+      h('div', { class: 'section-head' }, h('h2', {}, t('portfolio')), h('span', { class: 'sub' }, `${fmt(Math.min(items.length, limit))} / ${fmt(limit)}`)),
       items.length ? h('div', { class: 'manage-photos' }, items.map((it) => h('figure', {},
         h('img', { src: imgUrl(it.image_key), alt: '', loading: 'lazy' }),
         h('button', { type: 'button', 'aria-label': t('delete_photo'), onclick: async () => {
           if (!(await confirmSheet(t('delete_photo'), t('confirm_delete'), t('delete')))) return;
           try { await api('DELETE', `/portfolio/${it.id}`); S.me = await api('GET', '/me'); go(); } catch (e) { toast(errMsg(e)); }
         } }, icon('x'))))) : h('div', { class: 'empty plain' }, h('p', {}, t('no_photos'))),
-      h('div', { class: 'actions' }, add));
+      full && !pro
+        ? h('div', { class: 'cta-band', style: 'margin-top:16px' },
+          h('p', {}, t('photos_need_pro', { n: fmt(S.config.pro.freePhotos), m: fmt(S.config.pro.proPhotos) })),
+          h('a', { class: 'btn primary', href: '#/pro' }, t('see_pro')))
+        : full ? null : h('div', { class: 'actions' }, add));
   }
   return page({ nav: 'me', head: pageHead(t('profile_title'), '/me'), body: h('div', {}, h('div', { class: 'narrow' }, form), gallery) });
+}
+
+/* ---------- Maalem Pro ---------- */
+
+async function loadBilling(backHref) {
+  try { return [await api('GET', '/billing'), null]; } catch (e) {
+    return [null, page({ nav: 'me', head: pageHead(t('pro_title'), backHref), body: errorBox(e, go) })];
+  }
+}
+
+async function proView(query) {
+  if (requireSignin('/pro', 'me')) return null;
+  if (!S.me.profile) { location.hash = '/profile'; return null; }
+  const isNew = new URLSearchParams(query || '').has('new');
+  S.title = t('pro_title');
+  const [b, failed] = await loadBilling('/me');
+  if (failed) return failed;
+  const P = S.config.pro;
+  const yes = () => h('span', { class: 'mark ok', role: 'img', 'aria-label': t('yes') }, icon('check'));
+  const no = () => h('span', { class: 'mark no', role: 'img', 'aria-label': t('no') }, icon('minus'));
+  const rows = [
+    [t('row_listed'), yes(), yes()],
+    [t('row_photos'), fmt(P.freePhotos), fmt(P.proPhotos)],
+    [t('row_wa'), yes(), yes()],
+    [t('row_requests'), no(), yes()],
+    [t('row_top'), no(), yes()],
+    [t('row_badge'), no(), yes()],
+  ];
+  const table = h('table', { class: 'plans' },
+    h('thead', {}, h('tr', {}, h('td', {}), h('th', { scope: 'col' }, t('plan_free')), h('th', { scope: 'col', class: 'pro' }, t('plan_pro')))),
+    h('tbody', {},
+      rows.map(([label, free, pro]) => h('tr', {}, h('th', { scope: 'row' }, label), h('td', {}, free), h('td', { class: 'pro' }, pro))),
+      h('tr', { class: 'price-row' }, h('th', { scope: 'row' }, t('row_price')),
+        h('td', {}, h('b', {}, money(0))),
+        h('td', { class: 'pro' }, h('b', {}, money(b.price)), h('span', { class: 'per' }, t('per_month'))))));
+
+  const status = b.pro.active ? h('div', { class: 'form-note' }, h('strong', {}, t('pro_until', { d: fmtDate(b.pro.until) }))) : null;
+  const offer = b.trialAvailable
+    ? h('div', { class: 'offer' }, icon('spark'), h('div', {}, h('strong', {}, t('trial_offer_t')), h('p', {}, t('trial_offer'))))
+    : null;
+  const actions = h('div', { class: 'stack', style: 'gap:8px' });
+  if (b.trialAvailable) {
+    const btn = h('button', { class: 'btn primary block', type: 'button', onclick: async () => {
+      try {
+        const r = await busy(btn, () => api('POST', '/billing/trial'));
+        S.me = await api('GET', '/me');
+        toast(t('pro_started', { d: fmtDate(r.until) }));
+        location.hash = '/me';
+      } catch (e) { toast(errMsg(e)); }
+    } }, t('trial_start'));
+    actions.append(btn);
+  } else {
+    actions.append(h('a', { class: 'btn primary block', href: '#/pro/pay' }, t(b.pro.active ? 'extend_pro' : 'go_pro', { p: money(b.price) })));
+  }
+  if (!b.pro.active) actions.append(h('a', { class: 'btn text block', href: isNew ? `#/w/${S.me.user.id}` : '#/me' }, t('stay_free')));
+  actions.append(h('p', { class: 'hint', style: 'text-align:center' }, t('pro_renew_note')));
+
+  return page({ nav: 'me', head: pageHead(t('pro_title'), isNew ? null : '/me'),
+    body: h('div', { class: 'narrow stack' },
+      isNew ? stepsBar(3, 3, t('step_plan')) : null,
+      h('p', { class: 'lead', style: 'margin:0' }, t('pro_lead')),
+      status, table, offer, actions) });
+}
+
+async function payView() {
+  if (requireSignin('/pro/pay', 'me')) return null;
+  if (!S.me.profile) { location.hash = '/profile'; return null; }
+  S.title = t('pay_title');
+  const [b, failed] = await loadBilling('/pro');
+  if (failed) return failed;
+  const code = b.code;
+  const support = S.config.support;
+
+  const copyBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': t('copy'), title: t('copy'), onclick: async () => {
+    try { await navigator.clipboard.writeText(code); toast(t('copied')); } catch { getSelection().selectAllChildren(codeEl); }
+  } }, icon('copy'));
+  const codeEl = h('b', { class: 'mono', dir: 'ltr' }, code);
+  const summary = h('div', { class: 'card stack', style: 'gap:10px' },
+    h('div', { class: 'pay-line' }, h('strong', {}, t('pay_month')), h('b', { class: 'price' }, money(b.price))),
+    h('p', { class: 'hint' }, t('pay_code_l')),
+    h('div', { class: 'pay-code' }, codeEl, copyBtn));
+
+  const pendingNote = h('div', { 'aria-live': 'polite' }, b.pending ? h('div', { class: 'form-note' }, t('pay_pending')) : null);
+  const showPending = () => pendingNote.replaceChildren(h('div', { class: 'form-note' }, t('pay_pending')));
+
+  let ways;
+  let paid = null;
+  if (b.pay) {
+    const way = (ic, title, lines) => h('div', { class: 'way' }, h('span', { class: 'badge-ic' }, icon(ic)), h('div', {}, h('strong', {}, title), lines));
+    ways = [
+      h('h2', { class: 'sub-title' }, t('how_pay')),
+      h('div', { class: 'stack', style: 'gap:8px' },
+        b.pay.rib ? way('bank', t('pay_bank'), [
+          h('span', { class: 'mono', dir: 'ltr' }, 'RIB ' + b.pay.rib),
+          b.pay.bank ? h('span', { class: 'hint' }, t('pay_bank_name', { b: b.pay.bank })) : null,
+          h('span', { class: 'hint' }, t('pay_to', { n: b.pay.name })),
+          h('span', { class: 'hint' }, t('pay_ref', { c: code }))]) : null,
+        way('cash', t('pay_cash'), [
+          h('span', { class: 'hint' }, t('pay_cash_hint')),
+          h('span', { class: 'hint' }, t('pay_to', { n: b.pay.name })),
+          h('span', { class: 'hint' }, t('pay_ref', { c: code }))])),
+    ];
+    const methods = (b.pay.rib ? ['bank', 'cash'] : ['cash']);
+    const radios = h('fieldset', { class: 'radio-list' }, h('legend', {}, t('paid_how')),
+      methods.map((m, i) => h('label', {}, h('input', { type: 'radio', name: 'method', value: m, checked: i === 0 }), h('span', {}, t(m === 'bank' ? 'pay_bank' : 'pay_cash')))));
+    const claim = () => api('POST', '/billing/claim', { method: radios.querySelector('input:checked')?.value || methods[0] });
+    // With a support number the receipt goes to WhatsApp in a new tab; the notice is recorded at the same time.
+    const btn = support
+      ? h('a', { class: 'btn wa block', href: `https://wa.me/${support}?text=${encodeURIComponent(t('wa_receipt', { c: code }))}`, target: '_blank', rel: 'noopener noreferrer',
+        onclick: () => { claim().then(showPending, (e) => toast(errMsg(e))); } }, icon('wa'), t('i_paid'))
+      : h('button', { class: 'btn primary block', type: 'button', onclick: async () => {
+        try { await busy(btn, claim); showPending(); } catch (e) { toast(errMsg(e)); }
+      } }, t('i_paid_plain'));
+    paid = h('div', { class: 'stack', style: 'margin-top:24px' }, radios, btn, h('p', { class: 'hint' }, t('pay_note')));
+  } else {
+    ways = h('div', { class: 'form-note', style: 'margin-top:16px' }, t('pay_missing'),
+      support ? h('div', { style: 'margin-top:12px' }, h('a', { class: 'btn wa', href: `https://wa.me/${support}?text=${encodeURIComponent(t('wa_receipt', { c: code }))}`, target: '_blank', rel: 'noopener noreferrer' }, icon('wa'), t('footer_support'))) : null);
+  }
+  return page({ nav: 'me', head: pageHead(t('pay_title'), '/pro'), body: h('div', { class: 'narrow' }, pendingNote, summary, ways, paid) });
+}
+
+async function adminView() {
+  if (requireSignin('/admin', 'me')) return null;
+  if (!S.me.isAdmin) return notFoundView();
+  S.title = t('admin_title');
+  let d;
+  try { d = await api('GET', '/admin/claims'); } catch (e) {
+    return page({ nav: 'me', head: pageHead(t('admin_title'), '/me'), body: errorBox(e, go) });
+  }
+  const now = Date.now() / 1000;
+  const activate = async (code, months) => {
+    const ok = await confirmSheet(t('admin_confirm_t'), t('admin_confirm_b', { a: money(months * d.price), c: code }), t('admin_confirm_ok'));
+    if (!ok) return;
+    try { const r = await api('POST', '/admin/activate', { code, months }); toast(t('pro_started', { d: fmtDate(r.until) })); go(); } catch (e) { toast(errMsg(e)); }
+  };
+  const workerBox = (w, top, extra) => h('div', { class: 'card stack', style: 'gap:8px' },
+    top,
+    h('div', { class: 'pay-line' }, h('strong', { dir: 'auto' }, w.name), h('b', { class: 'mono', dir: 'ltr' }, w.code)),
+    h('div', { class: 'row' }, h('span', {}, `${tr('trades', w.trade)} · ${tr('cities', w.city)}`), h('span', { dir: 'ltr' }, w.whatsapp)),
+    h('div', { class: 'row' }, w.pro_until > now ? h('span', { class: 'tag pro' }, t('pro_until', { d: fmtDate(w.pro_until) })) : h('span', { class: 'tag closed' }, t('admin_free'))),
+    h('div', { class: 'actions', style: 'margin-top:4px' },
+      [1, 3].map((m) => h('button', { class: m === 1 ? 'btn primary small' : 'btn ghost small', type: 'button', onclick: () => activate(w.code, m) }, t('admin_add', { n: fmt(m) }))),
+      extra));
+
+  const claims = d.claims.length
+    ? h('div', { class: 'list' }, d.claims.map((k) => workerBox(k,
+      h('div', { class: 'row' }, h('span', { class: 'with-icon' }, icon(k.method === 'bank' ? 'bank' : 'cash'), t(k.method === 'bank' ? 'pay_bank' : 'pay_cash')), h('span', {}, ago(k.created_at))),
+      h('button', { class: 'btn text', type: 'button', onclick: async () => {
+        try { await api('POST', `/admin/claims/${k.id}/reject`); go(); } catch (e) { toast(errMsg(e)); }
+      } }, t('admin_reject')))))
+    : h('div', { class: 'empty plain' }, h('p', {}, t('admin_none')));
+
+  const codeIn = h('input', { type: 'text', name: 'code', placeholder: 'MLM-XXXXX', autocomplete: 'off', dir: 'ltr', style: 'text-transform:uppercase' });
+  const found = h('div', { 'aria-live': 'polite' });
+  const findBtn = h('button', { class: 'btn primary', type: 'submit' }, t('admin_find'));
+  const lookup = h('form', { class: 'card form', novalidate: true, onsubmit: async (e) => {
+    e.preventDefault();
+    if (!validate(lookup, [[codeIn, need]])) return;
+    try {
+      const r = await busy(findBtn, () => api('GET', `/admin/lookup?code=${encodeURIComponent(codeIn.value.trim().toUpperCase())}`));
+      found.replaceChildren(workerBox(r.worker, null, null));
+    } catch (err) { setErr(codeIn, errMsg(err)); codeIn.focus(); }
+  } }, field(t('admin_lookup'), codeIn), findBtn);
+
+  const recent = d.recent.length
+    ? h('div', {}, d.recent.map((y) => h('div', { class: 'link-row' },
+      h('div', {}, h('div', { class: 't', dir: 'auto' }, y.name || '—'), h('div', { class: 's' }, `${y.code} · ${t('admin_add', { n: fmt(y.months) })} · ${ago(y.created_at)}`)),
+      h('b', { class: 'price' }, money(y.amount)))))
+    : h('div', { class: 'empty plain' }, h('p', {}, t('none_yet')));
+
+  return page({ nav: 'me', head: pageHead(t('admin_title'), '/me'), body: [
+    h('div', { class: 'section-head', style: 'margin-top:8px' }, h('h2', {}, t('admin_claims')), h('span', { class: 'sub' }, fmt(d.claims.length))),
+    claims,
+    h('div', { class: 'section-head' }, h('h2', {}, t('admin_lookup'))),
+    h('div', { class: 'narrow' }, lookup, h('div', { style: 'margin-top:12px' }, found)),
+    h('div', { class: 'section-head' }, h('h2', {}, t('admin_recent'))),
+    recent,
+  ] });
 }
 
 /* ---------- information pages ---------- */
@@ -1317,7 +1536,7 @@ async function aboutView() {
 
 async function textView(titleKey, parasKey) {
   S.title = t(titleKey);
-  return page({ nav: '', head: pageHead(t(titleKey), ''), body: h('div', { class: 'prose' }, t(parasKey).map((p) => h('p', {}, p))) });
+  return page({ nav: '', head: pageHead(t(titleKey), ''), body: h('div', { class: 'prose' }, t(parasKey).map((p) => h('p', {}, p.replace('{p}', fmt(S.config?.pro?.price ?? 49))))) });
 }
 
 async function notFoundView() {
@@ -1343,6 +1562,9 @@ const ROUTES = [
   [/^\/join\/client$/, joinClientView],
   [/^\/me$/, meView],
   [/^\/profile$/, profileView],
+  [/^\/pro$/, proView, true],
+  [/^\/pro\/pay$/, payView],
+  [/^\/admin$/, adminView],
   [/^\/about$/, aboutView],
   [/^\/privacy$/, () => textView('privacy_title', 'privacy_p')],
   [/^\/terms$/, () => textView('terms_title', 'terms_p')],

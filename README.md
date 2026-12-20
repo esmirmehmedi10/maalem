@@ -45,6 +45,34 @@ Without them the phone tab is hidden. Check that your provider can deliver SMS t
 
 **Never** set `DEV_MODE` on the live site: it returns the SMS code in the response (it exists only for local testing, in `.dev.vars`).
 
+## Maalem Pro (worker subscription)
+
+Clients use Maalem for free. Maalems can keep a free page, or take **Pro**: 49 DH for 30 days, with the first month free (once per phone number).
+
+| | Free | Pro |
+|---|---|---|
+| Page in search, WhatsApp button | yes | yes |
+| Work photos | 3 | 30 |
+| Answer client requests | no | yes |
+| Listed first, Pro badge | no | yes |
+
+**How a payment works.** Each maalem gets a payment code (`MLM-XXXXX`) on *Mon abonnement → Payer*. They pay by bank transfer or Cash Plus / Wafacash with that code as the reference, then tap "J'ai payé" (which also opens WhatsApp to send you the receipt). Nothing turns on by itself: you open **Compte → Administration**, check that the money with that code is on your account, and press *Ajouter 1 mois* or *Ajouter 3 mois*. You can also look up any code there. Pro never renews by itself.
+
+**Settings to add** in Cloudflare → Workers → maalem → Settings → Variables and Secrets. Add them as **Secret** so they stay private and survive every deploy (the repository is public, so never put them in `wrangler.toml`):
+
+| Name | What |
+|---|---|
+| `ADMINS` | Your own phone number and/or e-mail, comma separated. Only these accounts see the Administration page. |
+| `PAY_NAME` | The account holder name clients must pay to. |
+| `PAY_RIB` | Your RIB (24 digits). |
+| `PAY_BANK` | Your bank's name. |
+| `SUPPORT_WHATSAPP` | Where "J'ai payé" sends the receipt (see above). |
+| `PRO_PRICE_DH` | Optional. Price per 30 days; 49 if unset. |
+
+Until `PAY_NAME` is set, the payment page says payment details are coming soon.
+
+**Keeping people from going around the payment.** Phone numbers (also spaced out, with +212 or in Arabic digits), e-mails, links, `wa.me` and `@handles` are refused in names, page text, requests, offers, reviews and photo captions; contact only goes through Maalem's WhatsApp button. Answering requests needs Pro. The Terms say accounts that share contact details can be suspended without refund. Limits: a number written *inside a photo* is not detected (use *Signaler* and remove the account), and someone could take a second free month with a different phone number.
+
 ## Photos
 
 By default photos are stored in the D1 database (resized to under 900 KB in the browser), which needs no extra setup.
@@ -63,6 +91,7 @@ For more volume, enable R2 in the Cloudflare dashboard, create a bucket named `m
 ```
 npm install
 echo "DEV_MODE=1" > .dev.vars
+# optional, to try Pro locally: add ADMINS=<your test number>, PAY_NAME, PAY_RIB, PAY_BANK to .dev.vars
 npm run db:local
 npm run dev            # http://localhost:8788
 node tests/api.test.mjs
@@ -79,4 +108,4 @@ node tests/api.test.mjs
 
 ## Not included yet
 
-Push or email notifications, in-app chat, payments, an admin screen (use the D1 console), and a phone-number change flow.
+Push or email notifications, in-app chat, card or automatic payments (Pro payments are confirmed by hand on the Administration page), and a phone-number change flow.

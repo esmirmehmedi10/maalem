@@ -1,6 +1,8 @@
 name = "maalem"
 main = "src/index.js"
 compatibility_date = "2024-11-01"
+# Keep variables set in the Cloudflare dashboard when deploying (ADMINS, PAY_*, ...).
+keep_vars = true
 
 # The website: everything in ./public is served as static files.
 [assets]

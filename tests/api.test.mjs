@@ -31,6 +31,8 @@ class Client {
 }
 
 const suffix = Date.now().toString(36);
+const aliceWa = '06' + String(Date.now()).slice(-8);
+const aliceIntl = '+212' + aliceWa.slice(1);
 const alice = new Client(); // worker
 const bob = new Client();   // client
 const anon = new Client();
@@ -81,8 +83,8 @@ const crossOrigin = await fetch(BASE + '/api/auth/logout', { method: 'POST', hea
 check('POST from foreign Origin blocked', crossOrigin.status === 403);
 
 // profile
-r = await alice.req('PUT', '/profile', { trade: 'plumber', city: 'casablanca', bio: 'Plombier depuis 10 ans', years: 10, whatsapp: '0612345678' });
-check('create profile', r.status === 200 && r.data.profile?.whatsapp === '+212612345678', JSON.stringify(r.data));
+r = await alice.req('PUT', '/profile', { trade: 'plumber', city: 'casablanca', bio: 'Plombier depuis 10 ans', years: 10, whatsapp: aliceWa });
+check('create profile', r.status === 200 && r.data.profile?.whatsapp === aliceIntl, JSON.stringify(r.data));
 r = await alice.req('PUT', '/profile', { trade: 'hacker', city: 'casablanca', whatsapp: '0612345678' });
 check('unknown trade rejected', r.status === 400);
 
@@ -116,7 +118,7 @@ const wid = (await alice.req('GET', '/me')).data.user.id;
 r = await anon.req('GET', `/workers/${wid}`);
 check('worker detail hides whatsapp when signed out', r.status === 200 && r.data.worker.whatsapp === null);
 r = await bob.req('GET', `/workers/${wid}`);
-check('worker detail shows whatsapp when signed in', r.data.worker.whatsapp === '+212612345678');
+check('worker detail shows whatsapp when signed in', r.data.worker.whatsapp === aliceIntl);
 
 // reviews
 r = await bob.req('POST', `/workers/${wid}/reviews`, { rating: 5, comment: 'Très bien' });
@@ -139,13 +141,28 @@ r = await anon.req('GET', '/jobs?trade=plumber');
 check('list jobs', r.status === 200 && r.data.items.some((j) => j.id === jid && j.urgent === 1));
 r = await bob.req('POST', `/jobs/${jid}/offers`, { price: 100 });
 check('owner cannot offer on own job', r.status === 403);
+r = await alice.req('POST', `/jobs/${jid}/offers`, { price: 250 });
+check('free maalem cannot answer requests', r.status === 403 && r.data.error === 'need_pro', JSON.stringify(r.data));
+r = await alice.req('GET', '/billing');
+check('billing shows code and trial', r.status === 200 && /^MLM-[A-Z0-9]{5}$/.test(r.data.code) && r.data.trialAvailable === true && r.data.pro.active === false && r.data.price === 49, JSON.stringify(r.data));
+const aliceCode = r.data.code;
+r = await bob.req('GET', '/billing');
+check('billing needs a maalem page', r.status === 403);
+r = await alice.req('POST', '/billing/trial');
+check('free month starts', r.status === 200 && r.data.until > Date.now() / 1000 + 29 * 86400, JSON.stringify(r.data));
+r = await alice.req('POST', '/billing/trial');
+check('free month only once', r.status === 409 && r.data.error === 'trial_used');
+r = await alice.req('GET', '/me');
+check('me shows Pro', r.data.pro?.active === true);
+r = await alice.req('POST', `/jobs/${jid}/offers`, { price: 250, message: 'Appelez-moi au 06 12 34 56 78' });
+check('phone number in offer blocked', r.status === 400 && r.data.error === 'no_contact', JSON.stringify(r.data));
 r = await alice.req('POST', `/jobs/${jid}/offers`, { price: 250, message: 'Je viens aujourd\'hui' });
 check('worker sends offer', r.status === 200, JSON.stringify(r.data));
 r = await alice.req('POST', `/jobs/${jid}/offers`, { price: 220, message: 'Prix final' });
 r = await alice.req('GET', `/jobs/${jid}`);
 check('worker sees only own offer', r.data.myOffer?.price === 220 && r.data.offers.length === 0 && r.data.job.offers_count === 1);
 r = await bob.req('GET', `/jobs/${jid}`);
-check('owner sees offers with contact', r.data.isOwner && r.data.offers.length === 1 && r.data.offers[0].whatsapp === '+212612345678' && r.data.offers[0].price === 220, JSON.stringify(r.data));
+check('owner sees offers with contact', r.data.isOwner && r.data.offers.length === 1 && r.data.offers[0].whatsapp === aliceIntl && r.data.offers[0].price === 220, JSON.stringify(r.data));
 r = await anon.req('GET', `/jobs/${jid}`);
 check('anonymous sees no offers or contacts', r.data.offers.length === 0 && !JSON.stringify(r.data).includes('+2126'));
 r = await alice.req('POST', `/jobs/${jid}/close`);
@@ -160,6 +177,39 @@ r = await bob.req('GET', '/my/jobs');
 check('my jobs lists closed job', r.data.items.some((j) => j.id === jid && j.status === 'closed'));
 r = await alice.req('GET', '/my/offers');
 check('my offers', r.data.items.length === 1);
+
+// contact details stay out of free text
+for (const [label, text] of [
+  ['spaced number', 'Contact 0 6 1 2 3 4 5 6 7 8'], ['+212', 'whatsapp +212 612-345-678'], ['arabic digits', 'رقمي ٠٦١٢٣٤٥٦٧٨'],
+  ['email', 'ecrivez a moi@gmail.com'], ['link', 'voir www.monsite.ma'], ['wa.me', 'wa.me/212612345678'], ['handle', 'insta @plombier.casa'],
+]) {
+  r = await bob.req('POST', '/jobs', { trade: 'plumber', city: 'casablanca', title: 'Fuite cuisine', description: text });
+  check(`job text blocked: ${label}`, r.status === 400 && r.data.error === 'no_contact', JSON.stringify(r.data));
+}
+r = await bob.req('POST', '/jobs', { trade: 'plumber', city: 'casablanca', title: 'Fuite cuisine', description: 'Budget entre 2000-3000 DH, 2e étage, le 12/05' });
+check('ordinary numbers allowed', r.status === 200, JSON.stringify(r.data));
+r = await alice.req('PUT', '/profile', { trade: 'plumber', city: 'casablanca', bio: 'Appelez 0612345678', whatsapp: aliceWa });
+check('number in bio blocked', r.status === 400 && r.data.error === 'no_contact');
+
+// admin confirms a payment (ADMINS in .dev.vars)
+r = await alice.req('POST', '/billing/claim', { method: 'bank' });
+check('maalem says they paid', r.status === 200 && r.data.code === aliceCode);
+r = await alice.req('GET', '/admin/claims');
+check('non-admin cannot see claims', r.status === 403);
+const admin = new Client();
+r = await admin.req('POST', '/auth/register', { name: 'Admin', id: '0600000099', password: 'admin pass 123' });
+if (r.status === 409) r = await admin.req('POST', '/auth/login', { id: '0600000099', password: 'admin pass 123' });
+r = await admin.req('GET', '/admin/claims');
+check('admin sees pending claim', r.status === 200 && r.data.claims.some((k) => k.code === aliceCode), JSON.stringify(r.data).slice(0, 300));
+r = await admin.req('GET', `/admin/lookup?code=${aliceCode}`);
+check('admin finds maalem by code', r.status === 200 && r.data.worker.whatsapp === aliceIntl);
+const before = r.data.worker.pro_until;
+r = await admin.req('POST', '/admin/activate', { code: aliceCode, months: 1 });
+check('admin adds a paid month', r.status === 200 && r.data.until === before + 30 * 86400, JSON.stringify(r.data));
+r = await admin.req('GET', '/admin/claims');
+check('claim handled', !r.data.claims.some((k) => k.code === aliceCode) && r.data.recent.some((y) => y.code === aliceCode && y.amount === 49));
+r = await anon.req('GET', '/workers?trade=plumber&city=casablanca');
+check('Pro maalem listed first', r.data.items[0]?.pro === 1, JSON.stringify(r.data.items.slice(0, 2)));
 
 // report + delete
 r = await bob.req('POST', '/report', { type: 'worker', id: wid, reason: 'Faux profil' });
