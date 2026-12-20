@@ -43,12 +43,25 @@ check('anonymous /me', r.status === 200 && r.data.user === null);
 r = await anon.req('POST', '/auth/register', { name: 'X', email: 'bad', password: 'short' });
 check('register rejects bad input', r.status === 400, JSON.stringify(r.data));
 
+// Sign-up sends a code (DEV_MODE returns it); the account exists only once the code is entered.
+const signup = async (client, body) => {
+  const first = await client.req('POST', '/auth/register', body);
+  if (first.status !== 200 || !first.data.verify) return first;
+  return client.req('POST', '/auth/register/verify', { id: body.id ?? body.email, code: first.data.dev_code });
+};
 r = await alice.req('POST', '/auth/register', { name: 'Hassan Plombier', email: `hassan${suffix}@test.ma`, password: 'correct horse 1' });
+check('e-mail sign-up asks for a code', r.status === 200 && r.data.verify === 'email' && /^\d{6}$/.test(r.data.dev_code) && !alice.cookie, JSON.stringify(r.data));
+const hassanCode = r.data.dev_code;
+r = await anon.req('POST', '/auth/login', { email: `hassan${suffix}@test.ma`, password: 'correct horse 1' });
+check('no account before the code', r.status === 401);
+r = await alice.req('POST', '/auth/register/verify', { id: `hassan${suffix}@test.ma`, code: hassanCode === '000000' ? '111111' : '000000' });
+check('wrong code refused', r.status === 400 && r.data.error === 'otp_invalid');
+r = await alice.req('POST', '/auth/register/verify', { id: `hassan${suffix}@test.ma`, code: hassanCode });
 check('register worker', r.status === 200 && alice.cookie.startsWith('mid='), JSON.stringify(r.data));
 r = await alice.req('POST', '/auth/register', { name: 'Dup', email: `hassan${suffix}@test.ma`, password: 'correct horse 1' });
 check('duplicate email rejected', r.status === 409);
 
-r = await bob.req('POST', '/auth/register', { name: 'Salma', email: `salma${suffix}@test.ma`, password: 'another pass 22' });
+r = await signup(bob, { name: 'Salma', email: `salma${suffix}@test.ma`, password: 'another pass 22' });
 check('register client', r.status === 200);
 
 r = await anon.req('POST', '/auth/login', { email: `hassan${suffix}@test.ma`, password: 'wrong password' });
@@ -61,6 +74,8 @@ check('login works', r.status === 200 && again.cookie.startsWith('mid='));
 const phoneUser = new Client();
 const carolPhone = '06' + String(Date.now()).slice(-8);
 r = await phoneUser.req('POST', '/auth/register', { name: 'Brahim', id: carolPhone.replace(/(\d{2})(?=\d)/g, '$1 '), password: 'phone pass 123' });
+check('phone sign-up asks for an SMS code', r.data.verify === 'sms', JSON.stringify(r.data));
+r = await phoneUser.req('POST', '/auth/register/verify', { id: carolPhone, code: r.data.dev_code });
 check('register with phone number', r.status === 200 && phoneUser.cookie.startsWith('mid='), JSON.stringify(r.data));
 r = await phoneUser.req('GET', '/me');
 check('phone account stored in +212 form', r.data.user?.phone === '+212' + carolPhone.slice(1) && !r.data.user.email, JSON.stringify(r.data));
@@ -157,7 +172,7 @@ check('unknown plan refused', r.status === 400);
 r = await alice.req('GET', '/admin/claims');
 check('non-admin cannot see claims', r.status === 403);
 const admin = new Client();
-r = await admin.req('POST', '/auth/register', { name: 'Admin', id: '0600000099', password: 'admin pass 123' });
+r = await signup(admin, { name: 'Admin', id: '0600000099', password: 'admin pass 123' });
 if (r.status === 409) r = await admin.req('POST', '/auth/login', { id: '0600000099', password: 'admin pass 123' });
 r = await admin.req('GET', '/admin/claims');
 check('admin sees pending claim with plan and bonus', r.status === 200 && r.data.claims.some((k) => k.code === aliceCode && k.plan === 'month' && k.bonus === true), JSON.stringify(r.data).slice(0, 300));

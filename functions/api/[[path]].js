@@ -70,6 +70,10 @@ const BILLING_SQL = [
   `CREATE TABLE IF NOT EXISTS payments (
      id TEXT PRIMARY KEY, user_id TEXT NOT NULL, code TEXT NOT NULL, plan TEXT NOT NULL,
      days INTEGER NOT NULL, amount INTEGER NOT NULL, admin_id TEXT NOT NULL, created_at INTEGER NOT NULL)`,
+  // Sign-ups waiting for the code sent by SMS or e-mail. The account is created only once the code is right.
+  `CREATE TABLE IF NOT EXISTS pending_signups (
+     ident TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT, phone TEXT, pw_hash TEXT NOT NULL, pw_salt TEXT NOT NULL,
+     code_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0)`,
 ];
 let billingReady = null;
 function ensureBilling(c) {
@@ -137,6 +141,10 @@ function readIdentifier(v) {
 
 /* ---------- auth ---------- */
 
+const smsReady = (c) => Boolean(c.env.TWILIO_ACCOUNT_SID && c.env.TWILIO_AUTH_TOKEN && c.env.TWILIO_FROM);
+const mailReady = (c) => Boolean(c.env.RESEND_API_KEY && c.env.MAIL_FROM);
+const newCode = () => String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, '0');
+
 route('POST', '/auth/register', async (c) => {
   await rateLimit(c, `reg:${c.ip}`, 10, 3600);
   const b = await readJson(c.request);
@@ -147,9 +155,52 @@ route('POST', '/auth/register', async (c) => {
   if (email && await first(c, 'SELECT 1 FROM users WHERE email = ?', email)) throw new HttpError(409, 'email_taken');
   if (phone && await first(c, 'SELECT 1 FROM users WHERE phone = ?', phone)) throw new HttpError(409, 'phone_taken');
   const { hash, salt } = await hashPassword(password);
+
+  // Check the number or address first when SMS or e-mail sending is set up (DEV_MODE returns the code instead).
+  const dev = c.env.DEV_MODE === '1';
+  const channel = phone ? (smsReady(c) || dev ? 'sms' : null) : (mailReady(c) || dev ? 'email' : null);
+  if (channel) {
+    const ident = email || phone;
+    await rateLimit(c, `reg-code:${ident}`, 5, 3600);
+    const code = newCode();
+    await run(c,
+      `INSERT INTO pending_signups(ident, name, email, phone, pw_hash, pw_salt, code_hash, expires_at, attempts) VALUES(?,?,?,?,?,?,?,?,0)
+       ON CONFLICT(ident) DO UPDATE SET name = excluded.name, pw_hash = excluded.pw_hash, pw_salt = excluded.pw_salt,
+         code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0`,
+      ident, name, email, phone, hash, salt, await sha256(`${ident}:${code}`), nowSec() + 900);
+    if (dev) return { verify: channel, dev_code: code };
+    if (channel === 'sms') await sendSms(c, phone, `Maalem: ${code}`);
+    else await sendMail(c, email, `Maalem : ${code}`, mailText(code));
+    return { verify: channel };
+  }
+
   const id = crypto.randomUUID();
   await run(c, 'INSERT INTO users(id, name, email, phone, pw_hash, pw_salt, created_at) VALUES(?,?,?,?,?,?,?)',
     id, name, email, phone, hash, salt, nowSec());
+  return startSession(c, id);
+});
+
+route('POST', '/auth/register/verify', async (c) => {
+  const b = await readJson(c.request);
+  const { email = null, phone = null } = readIdentifier(b.id);
+  const ident = email || phone;
+  const code = str(b.code, { min: 6, max: 6 });
+  if (!/^\d{6}$/.test(code)) throw new HttpError(400, 'invalid_input');
+  const row = await first(c, 'SELECT * FROM pending_signups WHERE ident = ?', ident);
+  if (!row || row.expires_at < nowSec()) throw new HttpError(400, 'otp_expired');
+  if (row.attempts >= 5) throw new HttpError(429, 'rate_limited');
+  if ((await sha256(`${ident}:${code}`)) !== row.code_hash) {
+    await run(c, 'UPDATE pending_signups SET attempts = attempts + 1 WHERE ident = ?', ident);
+    throw new HttpError(400, 'otp_invalid');
+  }
+  if (row.email && await first(c, 'SELECT 1 FROM users WHERE email = ?', row.email)) throw new HttpError(409, 'email_taken');
+  if (row.phone && await first(c, 'SELECT 1 FROM users WHERE phone = ?', row.phone)) throw new HttpError(409, 'phone_taken');
+  const id = crypto.randomUUID();
+  await c.env.DB.batch([
+    c.env.DB.prepare('INSERT INTO users(id, name, email, phone, pw_hash, pw_salt, created_at) VALUES(?,?,?,?,?,?,?)')
+      .bind(id, row.name, row.email, row.phone, row.pw_hash, row.pw_salt, nowSec()),
+    c.env.DB.prepare('DELETE FROM pending_signups WHERE ident = ?').bind(ident),
+  ]);
   return startSession(c, id);
 });
 
@@ -208,6 +259,28 @@ async function sendSms(c, phone, text) {
   }
 }
 
+// E-mail through Resend (https://resend.com): RESEND_API_KEY and MAIL_FROM, an address on a domain verified there.
+const mailText = (code) => [
+  `Votre code Maalem : ${code}`,
+  `رمز Maalem الخاص بك: ${code}`,
+  `Your Maalem code: ${code}`,
+  '',
+  'Valable 15 minutes. Si vous n’avez pas demandé ce code, ignorez cet e-mail.',
+].join('\n');
+
+async function sendMail(c, to, subject, text) {
+  if (!mailReady(c)) throw new HttpError(501, 'mail_unavailable');
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${c.env.RESEND_API_KEY}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ from: c.env.MAIL_FROM, to: [to], subject, text }),
+  });
+  if (!res.ok) {
+    console.error('mail failed', res.status);
+    throw new HttpError(502, 'mail_unavailable');
+  }
+}
+
 route('POST', '/auth/phone/start', async (c) => {
   const b = await readJson(c.request);
   const phone = normPhone(b.phone);
@@ -215,7 +288,7 @@ route('POST', '/auth/phone/start', async (c) => {
   await rateLimit(c, `otp-phone:${phone}`, 5, 3600);
   const dev = c.env.DEV_MODE === '1';
   if (!dev && !c.env.TWILIO_ACCOUNT_SID) throw new HttpError(501, 'phone_unavailable');
-  const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, '0');
+  const code = newCode();
   await run(c,
     `INSERT INTO otp_codes(phone, code_hash, expires_at, attempts) VALUES(?,?,?,0)
      ON CONFLICT(phone) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0`,

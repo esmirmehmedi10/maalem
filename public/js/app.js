@@ -1044,17 +1044,46 @@ function accountPanel(signup, { prefill = '' } = {}) {
       if (signup) rules.unshift([name, allOf(minLen(2, 'err_name_short'), noContact)]);
       if (!validate(form, rules)) return;
       const ident = id.value.trim();
+      const body = signup ? { name: name.value.trim(), id: ident, password: pw.value } : { id: ident, password: pw.value };
       try {
-        await busy(btn, () => api('POST', signup ? '/auth/register' : '/auth/login',
-          signup ? { name: name.value.trim(), id: ident, password: pw.value } : { id: ident, password: pw.value }));
+        const out = await busy(btn, () => api('POST', signup ? '/auth/register' : '/auth/login', body));
+        // Sign-up with a code to check: the account is created on the next screen.
+        if (out?.verify) { const prev = [...holder.childNodes]; holder.replaceChildren(verifyForm(out, body, prev)); return; }
         await afterSignin();
-      } catch (err) { showApiErr(form, err, { email_taken: id, phone_taken: id }); }
+      } catch (err) { showApiErr(form, err, { email_taken: id, phone_taken: id, mail_unavailable: id }); }
     } },
     signup ? field(t('name'), name) : null,
     field(t('login_id'), id, { hint: t('login_id_hint') }),
     field(t('password'), pw, { hint: signup ? t('pw_hint') : null }),
     btn,
     signup ? consentLine() : h('button', { class: 'btn text', type: 'button', onclick: forgotSheet, 'aria-haspopup': 'dialog' }, t('forgot')));
+    return form;
+  }
+
+  // Second step of a password sign-up: the code sent by SMS or e-mail.
+  function verifyForm(sent, body, back) {
+    const code = h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '6', name: 'code', dir: 'ltr' });
+    if (sent.dev_code) code.value = sent.dev_code;
+    const btn = h('button', { class: 'btn primary block', type: 'submit' }, t('verify_btn'));
+    const kind = sent.verify === 'sms' ? 'sms' : 'email';
+    const resend = h('button', { class: 'btn text', type: 'button', onclick: async () => {
+      try { const out = await busy(resend, () => api('POST', '/auth/register', body)); if (out.dev_code) code.value = out.dev_code; toast(t('code_sent')); } catch (e) { toast(errMsg(e)); }
+    } }, t('resend_code'));
+    const form = h('form', { class: 'form', novalidate: true, onsubmit: async (e) => {
+      e.preventDefault();
+      if (!validate(form, [[code, (v) => (/^\d{6}$/.test(v.trim()) ? null : 'err_otp_invalid')]])) return;
+      try {
+        await busy(btn, () => api('POST', '/auth/register/verify', { id: body.id, code: code.value.trim() }));
+        await afterSignin();
+      } catch (err) { showApiErr(form, err, { otp_invalid: code, otp_expired: code }); }
+    } },
+    h('h2', { class: 'sub-title' }, t(kind === 'sms' ? 'verify_t_sms' : 'verify_t_email')),
+    h('p', {}, t(kind === 'sms' ? 'verify_sms' : 'verify_email', { to: '\u2068' + body.id + '\u2069' }),
+      ' ', h('button', { class: 'btn text inline', type: 'button', onclick: () => { holder.replaceChildren(...back); holder.querySelector('[name=login]')?.focus(); } }, t('change_id'))),
+    field(t('code6'), code),
+    btn,
+    resend);
+    setTimeout(() => code.focus(), 0);
     return form;
   }
 

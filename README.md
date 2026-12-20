@@ -41,6 +41,10 @@ Every push to `main` redeploys the site. When it finishes, open the `*.workers.d
 `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` (your Twilio sender number or ID).
 Without them the phone tab is hidden. Check that your provider can deliver SMS to Moroccan numbers and what it costs.
 
+**Checking new accounts.** When someone signs up with a password, Maalem first sends a 6-digit code to the phone number (by SMS, with the Twilio secrets above) or to the e-mail address (with Resend, below), and creates the account only once the code is entered. A channel that is not set up is skipped: the account is created straight away, as before. Accounts that already exist are not affected.
+
+**E-mail codes** use [Resend](https://resend.com). Resend only sends to other people from a domain you own and have verified there (a `workers.dev` address cannot be used), so you need your own domain first. Then add two secrets: `RESEND_API_KEY` (from Resend → API Keys) and `MAIL_FROM`, for example `Maalem <codes@yourdomain.ma>`.
+
 **Support WhatsApp** (recommended): set `SUPPORT_WHATSAPP` (a Moroccan number such as `0612345678`) under `[vars]` in `wrangler.toml` or in the Worker's variables. It adds a "Support WhatsApp" link in the footer and is what the "Forgot your password?" sheet offers when there is no SMS. Without it, that sheet says recovery is not available yet.
 
 **Never** set `DEV_MODE` on the live site: it returns the SMS code in the response (it exists only for local testing, in `.dev.vars`).
