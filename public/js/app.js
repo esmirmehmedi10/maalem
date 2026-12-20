@@ -1,5 +1,6 @@
 import { dict, LANGS } from './i18n.js';
 import { tradeIcon } from './icons.js';
+import { watermark } from './watermarks.js';
 
 /* ---------- state and helpers ---------- */
 
@@ -339,8 +340,8 @@ async function homeView() {
     h('div', { class: 'top-row' }, h('div', { class: 'brand' }, logoMark(), BRAND), langSwitch()),
     h('div', { class: 'hero' }, h('h1', {}, t('hero')), h('p', {}, t('hero_sub')),
       S.me.user ? null : h('div', { class: 'hero-cta' },
-        h('a', { class: 'btn light', href: '#/join/worker' }, t('join_worker')),
-        h('a', { class: 'btn outline-light', href: '#/join/client' }, t('join_client')))),
+        h('a', { class: 'cta-tile', href: '#/join/worker' }, watermark('worker'), h('span', {}, t('join_worker'))),
+        h('a', { class: 'cta-tile', href: '#/join/client' }, watermark('client'), h('span', {}, t('join_client'))))),
     h('label', { class: 'city-pick' }, h('span', { class: 'sr' }, t('f_city')),
       select(cityOptions(true), f.city, (v) => { f.city = v; store.set('city', v); S.jobFilters.city = v; S.scrollToList = true; go(); })));
 
@@ -702,8 +703,9 @@ async function signinView() {
   return page({ nav: 'me', head: pageHead(t('signin'), null), body: [accountPanel(false)] });
 }
 
-function joinCard(href, visual, title, sub) {
+function joinCard(href, kind, visual, title, sub) {
   return h('a', { class: 'join-card', href },
+    watermark(kind, 'meet'),
     visual,
     h('span', { class: 'jc-tx' }, h('strong', {}, title), h('span', {}, sub)),
     h('span', { class: 'jc-go flip' }, icon('chevron')));
@@ -714,8 +716,8 @@ async function joinView() {
   session.del('pendingProfile');
   const body = [
     h('p', { class: 'hint lead' }, t('join_sub')),
-    joinCard('#/join/worker', tradeIcon('other'), t('join_worker'), t('join_worker_sub')),
-    joinCard('#/join/client', h('span', { class: 'ico' }, icon('search')), t('join_client'), t('join_client_sub')),
+    joinCard('#/join/worker', 'worker', tradeIcon('other'), t('join_worker'), t('join_worker_sub')),
+    joinCard('#/join/client', 'client', h('span', { class: 'ico' }, icon('search')), t('join_client'), t('join_client_sub')),
     h('a', { class: 'btn text', href: '#/signin' }, t('have_account')),
   ];
   return page({ nav: 'me', head: pageHead(t('join_title'), null), body });
