@@ -90,6 +90,11 @@ Signed in with an account listed in `ADMINS`, open **Compte → Administration**
 
 A suspended account is signed out, cannot sign in again, its page is hidden from search and its open requests are removed.
 
+## Sharing and new offers
+
+- **Partager ma page** (Compte, or the maalem's own page): the page link to copy, buttons to send it on WhatsApp or Facebook, the phone's share menu, and a QR code to download or print as an A4 poster. The QR code is drawn in the browser by `public/js/vendor/qrcode.js` (qrcode-generator, MIT licence); nothing is sent to another service. Visitors also get a *Partager* button on every maalem page.
+- **New offers**: clients see a red count on the *Compte* tab, a "1 nouvelle offre" tag on the request, and a *Nouveau* tag on each offer that arrived since they last opened the request. An offer whose price or message is changed counts as new again.
+
 ## Photos
 
 By default photos are stored in the D1 database (resized to under 900 KB in the browser), which needs no extra setup.

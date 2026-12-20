@@ -138,6 +138,11 @@ const ICONS = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/>',
   moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
   photo: '<rect x="3" y="5" width="18" height="15" rx="1.5"/><circle cx="9" cy="10.5" r="2"/><path d="m21 17-5-5-9 8"/>',
+  share: '<circle cx="18" cy="5.5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="18.5" r="2.5"/><path d="M8.2 10.8l7.6-4.1M8.2 13.2l7.6 4.1"/>',
+  qr: '<rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2v2h-2zM18 18h2v2h-2zM14 18v2M18 14h2"/>',
+  print: '<path d="M7 9V4h10v5"/><rect x="3" y="9" width="18" height="8" rx="1.5"/><path d="M7 14h10v6H7z"/>',
+  download: '<path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/>',
+  fb: '<path d="M14.5 8.5H17V5h-2.5C12 5 10.5 6.6 10.5 9v2H8v3.5h2.5V21H14v-6.5h2.6l.4-3.5h-3V9.2c0-.4.3-.7.5-.7z"/>',
 };
 const STAR = '<path d="M12 3.5l2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 16.9l-5.3 2.7 1-5.8L3.5 9.7l5.9-.9z"/>';
 function svgEl(markup, viewBox = '0 0 24 24') {
@@ -513,14 +518,16 @@ function siteBar(nav) {
 }
 
 function mainNav(nav) {
-  const item = (id, href, label, ic, cls = '') =>
-    h('a', { href, class: cls || null, 'aria-current': nav === id ? 'page' : null }, icon(ic), h('span', {}, label));
+  const item = (id, href, label, ic, cls = '', badge = 0) =>
+    h('a', { href, class: cls || null, 'aria-current': nav === id ? 'page' : null },
+      icon(ic), h('span', {}, label),
+      badge ? h('b', { class: 'nav-badge', 'aria-label': tp('new_offers_n', badge) }, badge > 9 ? '9+' : fmt(badge)) : null);
   return h('nav', { class: 'nav', 'aria-label': t('nav_main') },
     h('div', { class: 'nav-in' },
       item('home', '#/', t('nav_home'), 'home'),
       item('jobs', '#/jobs', t('nav_jobs'), 'jobs'),
       item('post', '#/post', t('nav_post'), 'plus', 'post'),
-      item('me', '#/me', t('nav_me'), 'user')));
+      item('me', '#/me', t('nav_me'), 'user', '', S.me?.newOffers || 0)));
 }
 
 function footer() {
@@ -601,6 +608,7 @@ function jobCard(j, showStatus = false) {
   return h('a', { class: 'jcard', href: `#/j/${j.id}` },
     h('div', { class: 'row' },
       j.urgent ? h('span', { class: 'tag urgent' }, t('urgent')) : null,
+      j.new_offers ? h('span', { class: 'tag new' }, tp('new_offers_n', j.new_offers)) : null,
       showStatus ? h('span', { class: 'tag ' + (j.status === 'open' ? 'open' : 'closed') }, t(j.status === 'open' ? 'job_open' : j.status === 'removed' ? 'job_removed' : 'job_closed')) : null,
       h('span', {}, ago(j.created_at))),
     h('h3', { dir: 'auto' }, j.title),
@@ -786,7 +794,7 @@ async function workerView(id) {
   S.title = `${w.name} · ${tr('trades', w.trade)}`;
 
   const contact = isSelf
-    ? h('a', { class: 'btn ghost', href: '#/profile' }, t('edit_profile'))
+    ? h('div', { class: 'actions' }, h('a', { class: 'btn primary', href: '#/share' }, icon('share'), t('share_title')), h('a', { class: 'btn ghost', href: '#/profile' }, t('edit_profile')))
     : S.me.user
       ? h('a', { class: 'btn wa block', href: waLink(w.whatsapp), target: '_blank', rel: 'noopener noreferrer' }, icon('wa'), t('contact_wa'))
       : [h('button', { class: 'btn primary block', type: 'button', onclick: () => requireSignin(`/w/${id}`, 'contact') }, icon('wa'), t('signin_to_contact')),
@@ -845,7 +853,9 @@ async function workerView(id) {
   const body = [header, gallery, reviewList,
     reviewForm ? [h('div', { class: 'section-head' }, h('h2', {}, t('give_review'))), reviewForm] : null,
     !isSelf && !S.me.user ? h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => requireSignin(`/w/${id}`, 'review') }, t('give_review'))) : null,
-    isSelf ? null : h('div', { class: 'actions' }, h('button', { class: 'btn text', type: 'button', onclick: () => reportSheet('worker', id) }, t('report')))];
+    isSelf ? null : h('div', { class: 'actions' },
+      h('button', { class: 'btn ghost', type: 'button', onclick: () => shareLink(pageUrl(id), `${t('share_text_other')} ${w.name}, ${tr('trades', w.trade)} · ${tr('cities', w.city)}`) }, icon('share'), t('share')),
+      h('button', { class: 'btn text', type: 'button', onclick: () => reportSheet('worker', id) }, t('report')))];
   return page({ nav: 'home', head: pageHead(w.name, '/'), body });
 }
 
@@ -855,7 +865,10 @@ async function jobView(id) {
     if (e.code === 'not_found') return goneView('jobs', t('job_gone'), '#/jobs', t('see_jobs'));
     return page({ nav: 'jobs', head: pageHead(t('jobs'), '/jobs'), body: errorBox(e, go) });
   }
-  const { job: j, isOwner, offers, myOffer, canOffer, hasProfile, isPro } = data;
+  const { job: j, isOwner, offers, myOffer, canOffer, hasProfile, isPro, seenAt } = data;
+  // Opening the request marks its offers as seen: lower the count on the Account tab now.
+  const isNew = (o) => isOwner && o.created_at > (seenAt || 0);
+  if (isOwner && j.status === 'open') S.me.newOffers = Math.max(0, (S.me.newOffers || 0) - offers.filter(isNew).length);
   S.title = j.title;
 
   const info = h('div', {},
@@ -881,6 +894,7 @@ async function jobView(id) {
           h('b', { class: 'price', style: 'font-size:1.25rem' }, money(o.price))),
         o.message ? h('p', { dir: 'auto' }, o.message) : null,
         h('div', { class: 'row' },
+          isNew(o) ? h('span', { class: 'tag new' }, t('offer_new')) : null,
           o.verified ? h('button', { class: 'tag verified', type: 'button', onclick: verifiedSheet }, icon('shield'), t('verified')) : null,
           o.rating ? h('span', { class: 'rate' }, star(true), fmt(o.rating)) : null),
         h('a', { class: 'btn wa', href: waLink(o.whatsapp), target: '_blank', rel: 'noopener noreferrer' }, icon('wa'), t('contact_wa'))))
@@ -1257,6 +1271,7 @@ async function meView() {
     return page({ nav: 'me', head: pageHead(t('hello', { name: user.name }), null), body: errorBox(e, go) });
   }
 
+  S.me.newOffers = jobs.items.reduce((n, j) => n + (j.status === 'open' ? j.new_offers || 0 : 0), 0);
   const until = S.me.pro?.until || 0;
   const nowS = Date.now() / 1000;
   const proNote = !profile || !until ? null
@@ -1269,6 +1284,10 @@ async function meView() {
     ? h('div', {}, proNote,
       h('a', { class: 'link-row', href: `#/w/${user.id}` }, h('div', {}, h('div', { class: 't' }, t('view_page')), h('div', { class: 's' }, `${tr('trades', profile.trade)} · ${tr('cities', profile.city)}`)), h('span', { class: 'flip' }, icon('chevron'))),
       h('a', { class: 'link-row', href: '#/profile' }, h('div', { class: 't' }, t('edit_profile')), h('span', { class: 'flip' }, icon('chevron'))),
+      h('a', { class: 'link-row', href: '#/share' },
+        h('div', { class: 'with-icon' }, h('span', { class: 'badge-ic' }, icon('share')),
+          h('div', {}, h('div', { class: 't' }, t('share_title')), h('div', { class: 's' }, t('share_sub')))),
+        h('span', { class: 'flip' }, icon('chevron'))),
       h('a', { class: 'link-row', href: '#/pro' },
         h('div', {}, h('div', { class: 't' }, t('my_plan')),
           h('div', { class: 's' }, S.me.pro?.active ? t('pro_until', { d: fmtDate(S.me.pro.until) }) : t('plan_free_sub'))),
@@ -1508,6 +1527,98 @@ async function payView(query) {
   return page({ nav: 'me', head: pageHead(t('pay_title'), '/pro'), body: h('div', { class: 'narrow' }, pendingNote, summary, ways, paid) });
 }
 
+/* ---------- sharing a maalem page ---------- */
+
+const pageUrl = (id) => `${location.origin}/#/w/${id}`;
+
+// The phone's own share menu when there is one, otherwise copy the link.
+async function shareLink(url, text) {
+  if (navigator.share) {
+    try { await navigator.share({ title: 'Maalem', text, url }); return; } catch (e) { if (e?.name === 'AbortError') return; }
+  }
+  try { await navigator.clipboard.writeText(url); toast(t('link_copied')); } catch { toast(url); }
+}
+
+let qrLoading = null;
+function loadQr() {
+  qrLoading ||= new Promise((resolve, reject) => {
+    if (window.qrcode) { resolve(window.qrcode); return; }
+    const s = document.createElement('script');
+    s.src = '/js/vendor/qrcode.js';
+    s.onload = () => resolve(window.qrcode);
+    s.onerror = () => { qrLoading = null; reject(new Error('qr')); };
+    document.head.append(s);
+  });
+  return qrLoading;
+}
+
+// Black on white with a quiet zone, whatever the theme: scanners need the contrast.
+async function qrCanvas(text, px) {
+  const qrcode = await loadQr();
+  const qr = qrcode(0, 'M');
+  qr.addData(text);
+  qr.make();
+  const n = qr.getModuleCount();
+  const quiet = 4;
+  const cell = Math.max(2, Math.floor(px / (n + quiet * 2)));
+  const size = cell * (n + quiet * 2);
+  const canvas = h('canvas', { width: String(size), height: String(size), role: 'img', 'aria-label': t('qr_title') });
+  const g = canvas.getContext('2d');
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, size, size);
+  g.fillStyle = '#000';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) g.fillRect((c + quiet) * cell, (r + quiet) * cell, cell, cell);
+  return canvas;
+}
+
+async function shareView() {
+  if (requireSignin('/share', 'me')) return null;
+  const { user, profile } = S.me;
+  if (!profile) { location.hash = '/profile'; return null; }
+  S.title = t('share_title');
+  const url = pageUrl(user.id);
+  const text = t('share_text');
+
+  const copyBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': t('copy'), title: t('copy'), onclick: async () => {
+    try { await navigator.clipboard.writeText(url); toast(t('link_copied')); } catch { getSelection().selectAllChildren(linkEl); }
+  } }, icon('copy'));
+  const linkEl = h('span', { class: 'mono small-mono', dir: 'ltr' }, url);
+  const links = h('div', { class: 'card stack', style: 'gap:10px' },
+    h('strong', {}, t('share_link')),
+    h('div', { class: 'pay-code' }, linkEl, copyBtn),
+    h('a', { class: 'btn wa block', href: `https://wa.me/?text=${encodeURIComponent(`${text}\n${url}`)}`, target: '_blank', rel: 'noopener noreferrer' }, icon('wa'), t('share_wa')),
+    h('a', { class: 'btn ghost block', href: `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(url)}`, target: '_blank', rel: 'noopener noreferrer' }, icon('fb'), t('share_fb')),
+    navigator.share ? h('button', { class: 'btn ghost block', type: 'button', onclick: () => shareLink(url, text) }, icon('share'), t('share_more')) : null);
+
+  let qrBox;
+  let poster;
+  try {
+    const qr = await qrCanvas(url, 280);
+    const big = await qrCanvas(url, 560);
+    const download = h('a', { class: 'btn ghost', href: big.toDataURL('image/png'), download: 'maalem-qr.png' }, icon('download'), t('qr_download'));
+    qrBox = h('div', { class: 'card stack', style: 'gap:12px' },
+      h('strong', {}, t('qr_title')),
+      h('p', { class: 'hint' }, t('qr_lead')),
+      h('div', { class: 'qr-wrap' }, qr),
+      h('div', { class: 'actions' }, download,
+        h('button', { class: 'btn primary', type: 'button', onclick: () => window.print() }, icon('print'), t('qr_print'))));
+    // What gets printed: always light, one page.
+    poster = h('section', { class: 'poster', 'aria-label': t('qr_print') },
+      h('div', { class: 'poster-brand' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), 'Maalem · معلّم'),
+      h('h2', { dir: 'auto' }, user.name),
+      h('p', { class: 'poster-trade' }, `${tr('trades', profile.trade)} · ${tr('cities', profile.city)}`),
+      big.cloneNode(true),
+      h('p', { class: 'poster-scan' }, t('poster_scan')),
+      h('p', { class: 'poster-url', dir: 'ltr' }, url));
+    poster.querySelector('canvas').getContext('2d').drawImage(big, 0, 0);
+  } catch {
+    qrBox = h('div', { class: 'form-note' }, t('err_server'));
+  }
+
+  return page({ nav: 'me', head: pageHead(t('share_title'), '/me'), body: h('div', { class: 'narrow stack' },
+    h('p', { class: 'lead', style: 'margin:0' }, t('share_lead')), links, qrBox, poster) });
+}
+
 async function adminView() {
   if (requireSignin('/admin', 'me')) return null;
   if (!S.me.isAdmin) return notFoundView();
@@ -1740,6 +1851,7 @@ const ROUTES = [
   [/^\/pro$/, proView, true],
   [/^\/pro\/pay$/, payView, true],
   [/^\/admin$/, adminView],
+  [/^\/share$/, shareView],
   [/^\/reset\/([\w-]+)$/, resetView],
   [/^\/about$/, aboutView],
   [/^\/privacy$/, () => textView('privacy_title', 'privacy_p')],

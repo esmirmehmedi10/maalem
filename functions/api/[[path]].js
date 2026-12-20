@@ -79,6 +79,8 @@ const BILLING_SQL = [
      user_id TEXT PRIMARY KEY, reason TEXT NOT NULL DEFAULT '', admin_id TEXT NOT NULL, created_at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS reports_handled (
      report_id TEXT PRIMARY KEY, action TEXT NOT NULL, admin_id TEXT NOT NULL, handled_at INTEGER NOT NULL)`,
+  // When the client last opened each of their requests: offers after that are "new".
+  `CREATE TABLE IF NOT EXISTS job_seen (job_id TEXT PRIMARY KEY, seen_at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS pw_resets (
      token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL)`,
 ];
@@ -346,6 +348,8 @@ async function meBody(c) {
     portfolio,
     pro: { active: until > nowSec(), until },
     isAdmin: isAdmin(c),
+    // Offers on the client's open requests that arrived since they last opened them.
+    newOffers: (await first(c, `SELECT COALESCE(SUM(${NEW_OFFERS}), 0) AS n FROM jobs j WHERE j.user_id = ? AND j.status = 'open'`, c.user.id)).n,
   };
 }
 
@@ -469,6 +473,9 @@ route('POST', '/workers/:id/reviews', async (c) => {
 
 /* ---------- jobs ---------- */
 
+const NEW_OFFERS = `(SELECT COUNT(*) FROM offers o WHERE o.job_id = j.id
+    AND o.created_at > COALESCE((SELECT seen_at FROM job_seen WHERE job_id = j.id), 0)
+    AND o.user_id NOT IN (SELECT user_id FROM suspensions))`;
 const JOB_COLS = `j.id, j.trade, j.city, j.title, j.budget, j.urgent, j.status, j.image_key, j.created_at,
   (SELECT COUNT(*) FROM offers o WHERE o.job_id = j.id) AS offers_count`;
 
@@ -517,7 +524,10 @@ route('GET', '/jobs/:id', async (c) => {
   const isOwner = c.user?.id === job.owner_id;
   let offers = [];
   let myOffer = null;
+  let seenAt = null;
   if (isOwner) {
+    seenAt = (await first(c, 'SELECT seen_at FROM job_seen WHERE job_id = ?', id))?.seen_at || 0;
+    await run(c, `INSERT INTO job_seen(job_id, seen_at) VALUES(?, ?) ON CONFLICT(job_id) DO UPDATE SET seen_at = excluded.seen_at`, id, nowSec());
     offers = await all(c,
       `SELECT o.id, o.price, o.message, o.created_at, o.user_id AS worker_id, u.name, p.trade, p.city,
               p.verified, p.avatar_key, p.whatsapp,
@@ -530,7 +540,7 @@ route('GET', '/jobs/:id', async (c) => {
   const hasProfile = c.user ? Boolean(await first(c, 'SELECT 1 FROM profiles WHERE user_id = ?', c.user.id)) : false;
   delete job.owner_id;
   const pro = hasProfile ? await isPro(c, c.user.id) : false;
-  return { job, isOwner, offers, myOffer, canOffer: Boolean(c.user) && hasProfile && !isOwner, hasProfile, isPro: pro };
+  return { job, isOwner, offers, myOffer, seenAt, canOffer: Boolean(c.user) && hasProfile && !isOwner, hasProfile, isPro: pro };
 });
 
 route('POST', '/jobs/:id/offers', async (c) => {
@@ -549,7 +559,7 @@ route('POST', '/jobs/:id/offers', async (c) => {
   const message = clean(optStr(b.message, { max: 500 }));
   await run(c,
     `INSERT INTO offers(id, job_id, user_id, price, message, created_at) VALUES(?,?,?,?,?,?)
-     ON CONFLICT(job_id, user_id) DO UPDATE SET price = excluded.price, message = excluded.message`,
+     ON CONFLICT(job_id, user_id) DO UPDATE SET price = excluded.price, message = excluded.message, created_at = excluded.created_at`,
     crypto.randomUUID(), id, c.user.id, price, message, nowSec());
   return { ok: true };
 });
@@ -564,7 +574,7 @@ route('POST', '/jobs/:id/close', async (c) => {
 route('GET', '/my/jobs', async (c) => {
   requireUser(c);
   return { items: await all(c,
-    `SELECT ${JOB_COLS} FROM jobs j WHERE j.user_id = ? ORDER BY j.created_at DESC LIMIT 50`, c.user.id) };
+    `SELECT ${JOB_COLS}, ${NEW_OFFERS} AS new_offers FROM jobs j WHERE j.user_id = ? ORDER BY j.created_at DESC LIMIT 50`, c.user.id) };
 });
 
 route('GET', '/my/offers', async (c) => {

@@ -591,3 +591,29 @@ a.stat:hover { border-color: var(--line-strong); }
 .admin-photo .btn.small { min-height: 36px; padding: 0 var(--s2); }
 .small-mono { font-size: 0.8125rem; overflow-wrap: anywhere; font-weight: 600; }
 .reasons { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+
+/* New offers */
+.tag.new { background: var(--accent); color: var(--on-accent); }
+.nav-badge { position: absolute; top: 4px; inset-inline-start: calc(50% + 6px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--danger-fill); color: #fff; font: 800 0.6875rem/18px var(--font); text-align: center; }
+
+/* Sharing a maalem page */
+.qr-wrap { justify-self: center; padding: var(--s2); background: #fff; border-radius: var(--r-sm); line-height: 0; }
+.qr-wrap canvas { width: 220px; height: 220px; image-rendering: pixelated; }
+.poster { display: none; }
+@media print {
+  @page { size: A4 portrait; margin: 14mm; }
+  html, body { background: #fff !important; color: #000 !important; }
+  /* Only the share page prints the poster; every other page prints as usual. */
+  .app:has(.poster) .site-bar, .app:has(.poster) .nav, .app:has(.poster) .foot, .app:has(.poster) .page-top,
+  #main:has(.poster) .narrow > :not(.poster) { display: none !important; }
+  .app:has(.poster) .wrap, #main:has(.poster) .narrow { padding: 0 !important; margin: 0 !important; max-width: none !important; }
+  .poster { display: grid; justify-items: center; gap: 6mm; padding: 6mm 0 0; text-align: center; color: #000; break-inside: avoid; }
+  .poster h2 { overflow-wrap: anywhere; }
+  .poster-brand { display: inline-flex; align-items: center; gap: 3mm; font-size: 16pt; font-weight: 800; }
+  .poster-brand .dot { width: 4mm; height: 4mm; border-radius: 50%; background: #ffb020; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  .poster h2 { font-size: 34pt; line-height: 1.1; margin: 4mm 0 0; }
+  .poster-trade { font-size: 18pt; font-weight: 700; }
+  .poster canvas { width: 120mm; height: 120mm; image-rendering: pixelated; }
+  .poster-scan { font-size: 18pt; font-weight: 700; max-width: 150mm; }
+  .poster-url { font-size: 11pt; word-break: break-all; }
+}
