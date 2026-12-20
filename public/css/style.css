@@ -153,20 +153,22 @@ main:focus { outline: none; }
 .brand-mark { width: 11px; height: 11px; flex: none; color: var(--accent); }
 .brand-words { display: inline-flex; align-items: baseline; gap: var(--s2); font-weight: 800; font-size: 1.375rem; line-height: 1; letter-spacing: -0.01em; }
 .brand-words .other { font-weight: 600; font-size: 1.0625rem; color: var(--text-3); letter-spacing: 0; }
-.site-tools { display: flex; align-items: center; gap: var(--s1); }
+.site-tools { display: flex; align-items: center; gap: var(--s2); }
 
 .langs { display: flex; border: 1px solid var(--line-strong); border-radius: var(--r-sm); overflow: hidden; }
 .langs button { min-width: 42px; height: 40px; padding: 0 var(--s2); border: 0; background: transparent; color: var(--text-2); font: 700 var(--fs-sm)/1 var(--font); }
 .langs button[aria-pressed='true'] { background: var(--accent); color: var(--on-accent); }
-.icon-btn, .acct-btn { width: 44px; height: 44px; flex: none; display: grid; place-items: center; color: var(--text); background: none; border: 0; border-radius: var(--r-sm); padding: 0; }
-.icon-btn svg, .acct-btn svg { width: 24px; height: 24px; }
+/* Language group, theme and account share one outline and one height, so the gaps between them read equal. */
+.icon-btn, .acct-btn { width: 44px; height: 42px; flex: none; display: grid; place-items: center; color: var(--text); background: none; border: 1px solid var(--line-strong); border-radius: var(--r-sm); padding: 0; }
+.icon-btn svg, .acct-btn svg { width: 22px; height: 22px; }
 .icon-btn:hover, .acct-btn:hover { background: var(--surface); }
 .acct-btn[aria-current='page'] { background: var(--surface-2); }
 @media (max-width: 430px) {
-  .site-bar-in { padding-inline: var(--s3); gap: 2px; }
+  .site-bar-in { padding-inline: var(--s3); gap: var(--s2); }
   .brand-words .other { display: none; }
   .langs button { min-width: 36px; padding: 0 4px; }
-  .icon-btn, .acct-btn { width: 40px; }
+  .site-tools { gap: 6px; }
+  .icon-btn, .acct-btn { width: 42px; }
 }
 
 /* Bottom bar on phones, a top strip on wide screens. */
