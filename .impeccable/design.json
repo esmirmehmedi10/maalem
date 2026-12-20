@@ -1,39 +1,49 @@
 {
   "name": "Maalem · معلّم",
-  "direction": "Enseigne — hand-painted medina shop signs",
+  "direction": "Nuit — dark workshop, saffron accent, light theme toggle",
   "mode": "Operate",
-  "colors": {
-    "wall": "#edf0f3",
-    "panel": "#ffffff",
-    "ink": "#15171c",
-    "ink2": "#3b414b",
-    "muted": "#555d69",
-    "rule": "#7d8794",
-    "hair": "#c9d0d8",
-    "cobalt": "#1d45b0",
-    "cobaltDeep": "#14317f",
-    "red": "#c8301c",
-    "redText": "#ad2816",
-    "sun": "#f4be1a",
-    "sunDeep": "#d9a40a",
-    "green": "#0b6e45",
-    "greenDeep": "#08583a"
+  "defaultTheme": "dark",
+  "themes": {
+    "dark": {
+      "bg": "#111214",
+      "surface": "#1b1d20",
+      "surface2": "#24272b",
+      "line": "#2c2f34",
+      "lineStrong": "#6a6f77",
+      "text": "#f2efe9",
+      "text2": "#bdb9b1",
+      "text3": "#959189",
+      "accent": "#ffb020",
+      "accentText": "#ffb020"
+    },
+    "light": {
+      "bg": "#ffffff",
+      "surface": "#f6f5f2",
+      "surface2": "#ecebe7",
+      "line": "#e4e1db",
+      "lineStrong": "#8a867e",
+      "text": "#141414",
+      "text2": "#47443e",
+      "text3": "#67635b",
+      "accent": "#ffb020",
+      "accentText": "#8f5600"
+    }
   },
   "fonts": {
-    "sign": "Changa",
-    "text": "Readex Pro"
+    "all": "Cairo"
   },
   "typeScale": [
     14,
     16,
     20,
     25,
-    31,
-    39
+    32,
+    40
   ],
   "radii": {
-    "sign": 4,
-    "card": 8
+    "control": 12,
+    "card": 16,
+    "sheet": 20
   },
   "spacing": [
     4,

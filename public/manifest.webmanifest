@@ -3,7 +3,7 @@
   "short_name": "Maalem",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#edf0f3",
-  "theme_color": "#1d45b0",
+  "background_color": "#111214",
+  "theme_color": "#111214",
   "icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
 }

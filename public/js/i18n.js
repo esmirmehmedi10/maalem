@@ -9,14 +9,6 @@ export const LANGS = [
   { code: 'en', short: 'EN', name: 'English', dir: 'ltr' },
 ];
 
-// Paint colour of each trade's sign, by family (see the .paint-* classes in style.css).
-export const TRADE_PAINT = {
-  plumber: 'cobalt', ac: 'cobalt', cleaning: 'cobalt',
-  electrician: 'sun', solar: 'sun', appliance: 'sun',
-  mason: 'red', tiler: 'red', plasterer: 'red', painter: 'red', decorator: 'red',
-  carpenter: 'green', aluminum: 'green', welder: 'green', locksmith: 'green', gardener: 'green',
-  mechanic: 'ink', car_electric: 'ink', phone: 'ink', movers: 'ink', other: 'ink',
-};
 
 // Words people type for a problem, in French, Arabic, Darija (Arabic and Latin letters) and English.
 // Matching ignores case, French accents and Arabic vowel marks (see findTrade in app.js).
@@ -78,6 +70,10 @@ export const dict = {
     nav_me: 'Compte',
     nav_main: 'Navigation principale',
     lang_label: 'Langue',
+    hero_a: 'Un problème ?',
+    hero_b: 'Un maalem.',
+    theme_to_light: 'Passer au fond clair',
+    theme_to_dark: 'Passer au fond sombre',
     empty_workers_all: 'Maalem démarre : les premiers maalems arrivent.',
     empty_workers: 'Pas encore de maalem pour cette recherche.',
     empty_workers_sub: 'Publiez votre demande : les maalems de votre ville vous enverront leur prix.',
@@ -348,6 +344,10 @@ export const dict = {
     nav_me: 'حسابي',
     nav_main: 'التنقل الرئيسي',
     lang_label: 'اللغة',
+    hero_a: 'عندك مشكلة؟',
+    hero_b: 'عندنا معلّم.',
+    theme_to_light: 'التبديل إلى الخلفية الفاتحة',
+    theme_to_dark: 'التبديل إلى الخلفية الداكنة',
     empty_workers_all: 'معلّم في بدايته: أوائل المعلّمين في الطريق.',
     empty_workers: 'لا يوجد معلّم لهذا البحث بعد.',
     empty_workers_sub: 'انشر طلبك: سيرسل لك معلّمو مدينتك أسعارهم.',
@@ -618,6 +618,10 @@ export const dict = {
     nav_me: 'Account',
     nav_main: 'Main navigation',
     lang_label: 'Language',
+    hero_a: 'Got a problem?',
+    hero_b: 'Get a maalem.',
+    theme_to_light: 'Switch to light background',
+    theme_to_dark: 'Switch to dark background',
     empty_workers_all: 'Maalem is just starting: the first maalems are on their way.',
     empty_workers: 'No maalem for this search yet.',
     empty_workers_sub: 'Post your request: maalems in your city will send you their price.',

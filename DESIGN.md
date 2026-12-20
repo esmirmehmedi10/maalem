@@ -1,47 +1,38 @@
-# Maalem · معلّم — Design system ("Enseigne")
+# Maalem · معلّم — Design system ("Nuit")
 
-The look of the medina shop sign: flat panels hand-painted in a few strong colours, bold lettering in two scripts, a simple tool picture. Clients come first: the app is a tool for finding a tradesperson fast, so the sign world shows in the details (fascia, trade tiles, plates) and the rest stays calm and readable.
+A calm night-time workshop: near-black ground, saffron for the one thing to do, one family (Cairo) for Arabic and Latin. A full light theme mirrors every token; people switch with the sun/moon button in the header. Dark is the default; the choice is saved on the device (`localStorage.theme`) and applied before first paint by `public/js/theme.js`.
 
 ## Principles
-- **Clients first.** Home is search + trade signs + city. Everything a client needs works signed out until the moment it must not.
-- **Two scripts, always.** Every trade sign carries its name in the current language and in the other script (Arabic under French/English; French under Arabic). The brand is "Maalem | معلّم".
-- **Flat paint, ink keylines.** Solid colour fields, 2–3px ink borders, small radii. No gradients, no gradient text, no glass, no offset shadows, no one-sided accent bars.
-- **Honest copy.** Only "free for clients". "Vérifié" means the Maalem team checked the ID card (CIN) and phone number, nothing more. Never invent reviews or counts.
-- **WCAG 2.2 AA**, RTL-first parity, 44px targets, visible cobalt focus.
+- **Clients first.** Home: "Un problème ? Un maalem.", problem search, city, trade tiles.
+- **One accent.** Saffron marks the main action, the selected tile and the current tab. Everything else is greys.
+- **Two scripts.** Each trade tile shows its name in the other script in the corner.
+- **Honest copy.** Only "free for clients". "Vérifié" = ID card (CIN) + phone checked by the Maalem team.
+- **WCAG 2.2 AA** in both themes, RTL parity, 44px targets, visible focus (saffron in dark, ink in light).
 
-## Colour
-| Token | Value | Use |
-|---|---|---|
-| `--wall` | #edf0f3 | page ground (limewash) |
-| `--panel` | #ffffff | cards, forms, sheets |
-| `--ink` | #15171c | text, keylines, ink panels |
-| `--ink-2` / `--muted` | #3b414b / #555d69 | secondary / tertiary text |
-| `--rule` | #7d8794 | control borders (3:1+) |
-| `--hair` | #c9d0d8 | decorative dividers only |
-| `--cobalt` / `-deep` | #1d45b0 / #14317f | fascia, links, focus, selected |
-| `--red` / `--red-text` | #c8301c / #ad2816 | building trades, errors |
-| `--sun` / `-deep` | #f4be1a / #d9a40a | primary action (ink text on sun), stars |
-| `--green` / `-deep` | #0b6e45 / #08583a | WhatsApp, "free for clients" |
-
-Trade → paint (`TRADE_PAINT` in `i18n.js`): cobalt = water & air, sun = power, red = building & finish, green = wood & metal & garden, ink = vehicles, phones, moving, other.
+## Tokens (dark / light)
+| Token | Dark | Light | Use |
+|---|---|---|---|
+| `--bg` | #111214 | #ffffff | page |
+| `--surface` | #1b1d20 | #f6f5f2 | cards, tiles, sheets |
+| `--surface-2` | #24272b | #ecebe7 | raised, skeletons |
+| `--field` | #1b1d20 | #ffffff | inputs |
+| `--line` / `--line-strong` | #2c2f34 / #6a6f77 | #e4e1db / #8a867e | hairlines / control borders |
+| `--text` / `-2` / `-3` | #f2efe9 / #bdb9b1 / #959189 | #141414 / #47443e / #67635b | text |
+| `--accent` | #ffb020 | #ffb020 | buttons, selected (ink text on it) |
+| `--accent-text` | #ffb020 | #8f5600 | links, saffron as text |
+| `--icon` / `--tone` | #ffb020 / #4a3812 | #141414 / #ffc95c | pictograms |
+| `--ok-text` | #5fd39a | #0b6e45 | "free for clients", open |
+| `--danger` | #ff7a69 | #b8321c | errors |
+| `--wa` | #17804a | #17804a | WhatsApp button (white text) |
 
 ## Type
-- **Changa** (`--sign`, 500–800): headings, sign lettering, buttons, nav, tags. Latin + Arabic.
-- **Readex Pro** (`--text`): body, forms. Latin + Arabic.
-- Scale 14 / 16 / 20 / 25 / 31 / 39. Body 16, line-height 1.55 (1.75 in Arabic).
+Cairo 400–800 for everything. Headings 800; hero 32–40px, line-height 1.05 (1.3 in Arabic). Scale 14 / 16 / 20 / 25 / 32 / 40.
 
 ## Shape & space
-Radii 4px (signs, buttons, inputs) and 8px (cards, sheets). Spacing 4 / 8 / 12 / 16 / 24 / 32 / 48. Column 640px on phone; two-column home and worker lists from 900px.
+Radii 12px (controls) and 16px (cards, tiles), 20px sheets. 1px borders. Spacing 4 / 8 / 12 / 16 / 24 / 32 / 48. Column 640px on phone; two columns from 900px.
 
 ## Components
-- **Fascia** (`.site-bar`): cobalt, 3px ink bottom rule, hanging-sign M mark, bilingual brand, FR / عربي / EN switch, account.
-- **Nav**: bottom bar on phone with the sun "Publier" button; top strip from 900px.
-- **Sign tile** (`.sign.paint-*`): painted square, inner frame, tool icon, name + second-script name. Selected = ink ring + check badge. The "Tous les métiers" tile expands the grid in place.
-- **Worker card** (`.wcard`): ink plate with trade + city, then avatar, name, years, rating (or "no reviews yet").
-- **Job card** (`.jcard`), **tags**, **buttons** (primary sun, WhatsApp green, ghost, text), **fields** with inline errors, **segmented tabs**, **steps**, **bottom sheet / centred dialog**, **lightbox**, **empty state** (dashed rule), **toast** (success only), skeletons, 404.
+Header (saffron dot mark, wordmark, language switch, theme button, account) · bottom nav (current tab has a saffron bar, "Publier" in saffron; top strip from 900px with a filled "Publier") · trade tile (2 columns on phone, 4 on desktop, "Tous les métiers" spans the row) · worker card · job card · tags · buttons (primary saffron, ghost, WhatsApp, text) · fields with inline errors · segmented control · steps · sheets and lightbox · empty state (dashed) · toast · 404.
 
 ## Motion
-Only with `prefers-reduced-motion: no-preference`: sign swing on select, sheet rise, skeleton shimmer, toast in. 150–400ms, `--ease-out`.
-
-## Browser surfaces
-Selection sun on ink, caret cobalt, accent-color cobalt, themed scrollbar, theme-color #1d45b0.
+Only with `prefers-reduced-motion: no-preference`: tile press, sheet rise, skeleton pulse, toast rise.

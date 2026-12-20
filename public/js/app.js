@@ -1,4 +1,4 @@
-import { dict, LANGS, TRADE_PAINT, TRADE_WORDS } from './i18n.js';
+import { dict, LANGS, TRADE_WORDS } from './i18n.js';
 import { tradeIcon } from './icons.js';
 
 /* ---------- state and helpers ---------- */
@@ -130,6 +130,8 @@ const ICONS = {
   megaphone: '<path d="M3 10v4a1 1 0 0 0 1 1h3l8 4V5L7 9H4a1 1 0 0 0-1 1z"/><path d="M18.5 9a4 4 0 0 1 0 6"/>',
   grid: '<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>',
   minus: '<path d="M5 12h14"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/>',
+  moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
   photo: '<rect x="3" y="5" width="18" height="15" rx="1.5"/><circle cx="9" cy="10.5" r="2"/><path d="m21 17-5-5-9 8"/>',
 };
 const STAR = '<path d="M12 3.5l2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 16.9l-5.3 2.7 1-5.8L3.5 9.7l5.9-.9z"/>';
@@ -155,13 +157,33 @@ function star(filled) {
   el.setAttribute('stroke-linejoin', 'round');
   return el;
 }
-// The mark: a hanging painted sign with an M.
+// The mark: a saffron dot, a lamp lit in the workshop.
 function brandMark() {
-  const el = svgEl('<path d="M10 2v5M22 2v5" stroke="#fff" stroke-width="2" stroke-linecap="round"/>'
-    + '<rect x="3" y="7" width="26" height="22" rx="2" fill="#f4be1a" stroke="#15171c" stroke-width="2"/>'
-    + '<path d="M9.5 24V13l6.5 7 6.5-7v11" fill="none" stroke="#15171c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>', '0 0 32 32');
+  const el = svgEl('<circle cx="6" cy="6" r="6" fill="currentColor"/>', '0 0 12 12');
   el.setAttribute('class', 'brand-mark');
   return el;
+}
+
+/* ---------- theme (dark by default, light on request; theme.js sets it before first paint) ---------- */
+
+const THEME_COLOR = { dark: '#111214', light: '#ffffff' };
+const theme = () => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
+function setTheme(next) {
+  document.documentElement.dataset.theme = next;
+  store.set('theme', next);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_COLOR[next]);
+  document.querySelectorAll('.theme-btn').forEach(paintThemeBtn);
+}
+function paintThemeBtn(btn) {
+  const dark = theme() === 'dark';
+  btn.replaceChildren(icon(dark ? 'sun' : 'moon'));
+  btn.setAttribute('aria-label', t(dark ? 'theme_to_light' : 'theme_to_dark'));
+  btn.title = btn.getAttribute('aria-label');
+}
+function themeBtn() {
+  const btn = h('button', { class: 'icon-btn theme-btn', type: 'button', onclick: () => setTheme(theme() === 'dark' ? 'light' : 'dark') });
+  paintThemeBtn(btn);
+  return btn;
 }
 
 let toastTimer;
@@ -458,8 +480,6 @@ function ratingBits(rating, count) {
     star(true), h('span', { 'aria-hidden': 'true' }, fmt(rating)), h('small', { 'aria-hidden': 'true' }, `(${fmt(count)})`));
 }
 
-const paintClass = (trade) => 'paint-' + (TRADE_PAINT[trade] || 'ink');
-
 function siteBar(nav) {
   return h('header', { class: 'site-bar' },
     h('div', { class: 'site-bar-in' },
@@ -469,6 +489,7 @@ function siteBar(nav) {
           h('span', {}, t('brand')), h('span', { class: 'other', lang: otherLang() === 'ar' ? 'ar' : 'fr' }, t('brand_other')))),
       h('div', { class: 'site-tools' },
         langSwitch(),
+        themeBtn(),
         h('a', { class: 'acct-btn', href: '#/me', 'aria-label': t('nav_me'), 'aria-current': nav === 'me' ? 'page' : null }, icon('user')))));
 }
 
@@ -486,7 +507,7 @@ function mainNav(nav) {
 function footer() {
   const support = S.config?.support;
   return h('footer', { class: 'foot' },
-    h('div', { class: 'brandline' }, h('span', {}, 'Maalem'), h('span', { lang: 'ar' }, 'معلّم')),
+    h('div', { class: 'brandline' }, brandMark(), h('span', {}, 'Maalem'), h('span', { lang: 'ar' }, 'معلّم')),
     h('nav', { 'aria-label': t('footer_help') },
       h('a', { href: '#/about' }, t('footer_help')),
       h('a', { href: '#/privacy' }, t('footer_privacy')),
@@ -543,7 +564,7 @@ function waLink(number) {
 
 function workerCard(w) {
   return h('a', { class: 'wcard', href: `#/w/${w.id}` },
-    h('div', { class: 'plate ' + paintClass(w.trade) },
+    h('div', { class: 'plate' },
       tradeIcon(w.trade), h('span', {}, tr('trades', w.trade)), h('span', { class: 'city-name' }, tr('cities', w.city))),
     w.cover ? h('div', { class: 'cover' }, h('img', { src: imgUrl(w.cover), alt: '', loading: 'lazy' })) : null,
     h('div', { class: 'wmeta' },
@@ -625,7 +646,7 @@ async function homeView() {
     const trades = open ? S.config.trades : S.config.trades.slice(0, 8);
     const second = otherLang();
     signs.replaceChildren(...trades.map((k) => h('button', {
-      class: 'sign ' + paintClass(k), type: 'button', 'aria-pressed': String(f.trade === k),
+      class: 'sign', type: 'button', 'aria-pressed': String(f.trade === k),
       onclick: () => {
         f.trade = f.trade === k ? '' : k;
         f.q = '';
@@ -683,7 +704,7 @@ async function homeView() {
   const maalemLine = S.me.profile ? null : h('p', { class: 'maalem-line' },
     h('strong', {}, t('maalem_q')), h('a', { href: '#/join/worker' }, t('maalem_link')));
 
-  const head = h('div', { class: 'hero' }, h('h1', { tabindex: '-1' }, t('hero')), h('p', {}, t('hero_sub')));
+  const head = h('div', { class: 'hero' }, h('h1', { tabindex: '-1' }, t('hero_a'), ' ', h('em', {}, h('span', {}, t('hero_b')))), h('p', {}, t('hero_sub')));
   const body = [
     h('div', { class: 'home-grid' },
       h('div', {}, h('div', { class: 'finder' }, search, note, city), signs, maalemLine),
@@ -754,7 +775,7 @@ async function workerView(id) {
   const header = h('div', {},
     h('div', { class: 'pro-head' }, avatar(w.name, w.avatar_key, true),
       h('div', {},
-        h('div', { class: 'tag ' + paintClass(w.trade), style: 'background:var(--paint);color:var(--letter, #fff);min-height:32px' }, tradeIcon(w.trade), tr('trades', w.trade)),
+        h('div', { class: 'tag trade' }, tradeIcon(w.trade), tr('trades', w.trade)),
         h('p', { class: 'where with-icon', style: 'margin-top:8px' }, icon('pin'), tr('cities', w.city)))),
     h('div', { class: 'facts' },
       w.verified ? h('button', { class: 'tag verified', type: 'button', onclick: verifiedSheet, 'aria-haspopup': 'dialog' }, icon('shield'), t('verified')) : null,
@@ -1091,9 +1112,9 @@ async function signinView() {
     h('p', {}, t('no_account'), ' ', h('a', { href: '#/join' }, t('signup')))) });
 }
 
-function joinCard(href, ic, paint, title, sub) {
+function joinCard(href, ic, title, sub) {
   return h('a', { class: 'link-row', href },
-    h('span', { class: 'plate sign ' + paint, style: 'min-height:56px;width:56px;flex:none;padding:0;outline-offset:-5px' }, ic),
+    h('span', { class: 'badge-ic' }, ic),
     h('div', { style: 'flex:1' }, h('div', { class: 't' }, title), h('div', { class: 's' }, sub)),
     h('span', { class: 'flip' }, icon('chevron')));
 }
@@ -1104,8 +1125,8 @@ async function joinView() {
   S.title = t('join_title');
   const body = h('div', { class: 'narrow' },
     h('p', { class: 'lead' }, t('join_sub')),
-    joinCard('#/join/client', icon('search'), 'paint-sun', t('join_client'), t('join_client_sub')),
-    joinCard('#/join/worker', tradeIcon('other'), 'paint-cobalt', t('join_worker'), t('join_worker_sub')),
+    joinCard('#/join/client', icon('search'), t('join_client'), t('join_client_sub')),
+    joinCard('#/join/worker', tradeIcon('other'), t('join_worker'), t('join_worker_sub')),
     h('p', { style: 'margin-top:16px' }, h('a', { class: 'btn text', href: '#/signin', style: 'padding:0' }, t('have_account'))));
   return page({ nav: 'me', head: pageHead(t('join_title'), null), body });
 }
@@ -1394,7 +1415,7 @@ async function loadConfig() { S.config = await api('GET', '/config'); }
 function skeleton() {
   return h('div', { class: 'app', 'aria-busy': 'true' }, siteBar('home'), mainNav('home'),
     h('div', { class: 'wrap' }, h('main', {},
-      h('div', { class: 'hero' }, h('h1', {}, t('hero')), h('p', {}, t('hero_sub'))),
+      h('div', { class: 'hero' }, h('h1', {}, t('hero_a'), ' ', h('em', {}, h('span', {}, t('hero_b')))), h('p', {}, t('hero_sub'))),
       h('div', { class: 'skel', style: 'height:52px;margin-bottom:8px' }),
       h('div', { class: 'skel', style: 'height:48px;margin-bottom:16px' }),
       h('div', { class: 'skel-signs' }, Array.from({ length: 9 }, () => h('div', { class: 'skel' }))),
