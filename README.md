@@ -47,7 +47,7 @@ Without them the phone tab is hidden. Check that your provider can deliver SMS t
 
 ## Maalem Pro (worker subscription)
 
-Clients use Maalem for free. Maalems can keep a free page, or take **Pro**: 49 DH for 30 days, with the first month free (once per phone number).
+Clients use Maalem for free. Maalems can keep a free page, or take **Pro**: 49 DH for 30 days, or 490 DH for a year (about 41 DH a month, 98 DH less than twelve months). The **first payment comes with one month free**: pay one month, get two (a year gives 13 months). The free month is given once per phone number, even if the account is deleted and made again.
 
 | | Free | Pro |
 |---|---|---|
@@ -56,7 +56,7 @@ Clients use Maalem for free. Maalems can keep a free page, or take **Pro**: 49 D
 | Answer client requests | no | yes |
 | Listed first, Pro badge | no | yes |
 
-**How a payment works.** Each maalem gets a payment code (`MLM-XXXXX`) on *Mon abonnement → Payer*. They pay by bank transfer or Cash Plus / Wafacash with that code as the reference, then tap "J'ai payé" (which also opens WhatsApp to send you the receipt). Nothing turns on by itself: you open **Compte → Administration**, check that the money with that code is on your account, and press *Ajouter 1 mois* or *Ajouter 3 mois*. You can also look up any code there. Pro never renews by itself.
+**How a payment works.** Each maalem chooses monthly or yearly and gets a payment code (`MLM-XXXXX`). They pay by bank transfer or Cash Plus / Wafacash with that code as the reference, then tap "J'ai payé" (which also opens WhatsApp to send you the receipt). Nothing turns on by itself: you open **Compte → Administration**, check that the money with that code is on your account, and press *Activer 1 mois* or *Activer 1 an* (the plan they asked for is highlighted, and the card says when the free month will be added). You can also look up any code there. Pro never renews by itself.
 
 **Settings to add** in Cloudflare → Workers → maalem → Settings → Variables and Secrets. Add them as **Secret** so they stay private and survive every deploy (the repository is public, so never put them in `wrangler.toml`):
 
@@ -68,10 +68,11 @@ Clients use Maalem for free. Maalems can keep a free page, or take **Pro**: 49 D
 | `PAY_BANK` | Your bank's name. |
 | `SUPPORT_WHATSAPP` | Where "J'ai payé" sends the receipt (see above). |
 | `PRO_PRICE_DH` | Optional. Price per 30 days; 49 if unset. |
+| `PRO_YEAR_PRICE_DH` | Optional. Price per 365 days; 490 if unset. |
 
 Until `PAY_NAME` is set, the payment page says payment details are coming soon.
 
-**Keeping people from going around the payment.** Phone numbers (also spaced out, with +212 or in Arabic digits), e-mails, links, `wa.me` and `@handles` are refused in names, page text, requests, offers, reviews and photo captions; contact only goes through Maalem's WhatsApp button. Answering requests needs Pro. The Terms say accounts that share contact details can be suspended without refund. Limits: a number written *inside a photo* is not detected (use *Signaler* and remove the account), and someone could take a second free month with a different phone number.
+**Keeping people from going around the payment.** Phone numbers (also spaced out, with +212 or in Arabic digits), e-mails, links, `wa.me` and `@handles` are refused in names, page text, requests, offers, reviews and photo captions; contact only goes through Maalem's WhatsApp button. Answering requests needs Pro. The Terms say accounts that share contact details can be suspended without refund. Limits: a number written *inside a photo* is not detected (use *Signaler* and remove the account), and someone could get a second free month with a different phone number (it only comes with a real payment, so the loss is small).
 
 ## Photos
 

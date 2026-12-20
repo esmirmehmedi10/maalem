@@ -42,11 +42,15 @@ function clean(text) {
 /* ---------- Pro subscription: tables, rules ---------- */
 
 const DAY = 86400;
-const TRIAL_DAYS = 30;
-const PERIOD_DAYS = 30;
+const BONUS_DAYS = 30; // first payment: one month added free, once per phone number
 const FREE_PHOTOS = 3;
 const PRO_PHOTOS = 30;
-const price = (c) => parseInt(c.env.PRO_PRICE_DH || '49', 10) || 49;
+const PLANS = ['month', 'year'];
+const PLAN_DAYS = { month: 30, year: 365 };
+const prices = (c) => ({
+  month: parseInt(c.env.PRO_PRICE_DH || '49', 10) || 49,
+  year: parseInt(c.env.PRO_YEAR_PRICE_DH || '490', 10) || 490,
+});
 
 // Created on first use, so an existing database needs no manual step.
 const BILLING_SQL = [
@@ -54,18 +58,18 @@ const BILLING_SQL = [
      user_id    TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
      pro_until  INTEGER NOT NULL DEFAULT 0,
      pay_code   TEXT UNIQUE,
-     trial_used INTEGER NOT NULL DEFAULT 0)`,
-  // Survives account deletion: one free month per phone number, ever.
-  `CREATE TABLE IF NOT EXISTS trial_claims (phone_hash TEXT PRIMARY KEY, created_at INTEGER NOT NULL)`,
+     bonus_used INTEGER NOT NULL DEFAULT 0)`,
+  // Survives account deletion: one free bonus month per phone number, ever.
+  `CREATE TABLE IF NOT EXISTS bonus_claims (phone_hash TEXT PRIMARY KEY, created_at INTEGER NOT NULL)`,
   // "I have paid" notices from maalems, waiting for an admin to check the bank or agency.
   `CREATE TABLE IF NOT EXISTS payment_claims (
      id TEXT PRIMARY KEY, user_id TEXT NOT NULL, code TEXT NOT NULL, method TEXT NOT NULL,
-     status TEXT NOT NULL DEFAULT 'pending', created_at INTEGER NOT NULL, handled_at INTEGER)`,
+     plan TEXT NOT NULL DEFAULT 'month', status TEXT NOT NULL DEFAULT 'pending', created_at INTEGER NOT NULL, handled_at INTEGER)`,
   `CREATE INDEX IF NOT EXISTS idx_claims_status ON payment_claims(status, created_at)`,
   // Confirmed payments, kept even if the account is deleted.
   `CREATE TABLE IF NOT EXISTS payments (
-     id TEXT PRIMARY KEY, user_id TEXT NOT NULL, code TEXT NOT NULL, months INTEGER NOT NULL,
-     amount INTEGER NOT NULL, admin_id TEXT NOT NULL, created_at INTEGER NOT NULL)`,
+     id TEXT PRIMARY KEY, user_id TEXT NOT NULL, code TEXT NOT NULL, plan TEXT NOT NULL,
+     days INTEGER NOT NULL, amount INTEGER NOT NULL, admin_id TEXT NOT NULL, created_at INTEGER NOT NULL)`,
 ];
 let billingReady = null;
 function ensureBilling(c) {
@@ -115,7 +119,7 @@ route('GET', '/config', async (c) => ({
   phone: Boolean(c.env.TWILIO_ACCOUNT_SID || c.env.DEV_MODE === '1'),
   // Optional WhatsApp number for the help links (SUPPORT_WHATSAPP in wrangler.toml [vars]).
   support: supportNumber(c.env.SUPPORT_WHATSAPP),
-  pro: { price: price(c), trialDays: TRIAL_DAYS, freePhotos: FREE_PHOTOS, proPhotos: PRO_PHOTOS },
+  pro: { prices: prices(c), bonusDays: BONUS_DAYS, freePhotos: FREE_PHOTOS, proPhotos: PRO_PHOTOS },
   trades: TRADES,
   cities: CITIES,
 }));
@@ -499,51 +503,36 @@ async function requireWorker(c) {
   if (!profile) throw new HttpError(403, 'need_profile');
   return profile;
 }
-const trialHashes = async (c, profile) => {
-  const phones = [...new Set([profile.whatsapp, c.user.phone].filter(Boolean))];
-  return Promise.all(phones.map((ph) => sha256('trial:' + ph)));
-};
+const phoneHashes = async (phones) =>
+  Promise.all([...new Set(phones.filter(Boolean))].map((ph) => sha256('bonus:' + ph)));
+
+// The free bonus month is given with the first payment, once per account and per phone number.
+async function bonusAvailable(c, userId, phones) {
+  const sub = await first(c, 'SELECT bonus_used FROM subscriptions WHERE user_id = ?', userId);
+  if (sub?.bonus_used) return false;
+  for (const hsh of await phoneHashes(phones)) {
+    if (await first(c, 'SELECT 1 FROM bonus_claims WHERE phone_hash = ?', hsh)) return false;
+  }
+  return true;
+}
 
 route('GET', '/billing', async (c) => {
   const profile = await requireWorker(c);
   const code = await payCode(c, c.user.id);
-  const sub = await first(c, 'SELECT pro_until, trial_used FROM subscriptions WHERE user_id = ?', c.user.id);
-  let trialAvailable = !sub?.trial_used;
-  if (trialAvailable) {
-    for (const hsh of await trialHashes(c, profile)) {
-      if (await first(c, 'SELECT 1 FROM trial_claims WHERE phone_hash = ?', hsh)) { trialAvailable = false; break; }
-    }
-  }
+  const sub = await first(c, 'SELECT pro_until FROM subscriptions WHERE user_id = ?', c.user.id);
   const pending = await first(c,
-    `SELECT method, created_at FROM payment_claims WHERE user_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 1`, c.user.id);
+    `SELECT method, plan, created_at FROM payment_claims WHERE user_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 1`, c.user.id);
   const pay = {
     rib: c.env.PAY_RIB || null,
     bank: c.env.PAY_BANK || null,
     name: c.env.PAY_NAME || null,
   };
   return {
-    code, price: price(c), trialDays: TRIAL_DAYS, periodDays: PERIOD_DAYS,
+    code, prices: prices(c), planDays: PLAN_DAYS, bonusDays: BONUS_DAYS,
     pro: { active: (sub?.pro_until || 0) > nowSec(), until: sub?.pro_until || 0 },
-    trialAvailable, pending, pay: pay.name ? pay : null,
+    bonus: await bonusAvailable(c, c.user.id, [profile.whatsapp, c.user.phone]),
+    pending, pay: pay.name ? pay : null,
   };
-});
-
-route('POST', '/billing/trial', async (c) => {
-  const profile = await requireWorker(c);
-  await payCode(c, c.user.id);
-  const sub = await first(c, 'SELECT pro_until, trial_used FROM subscriptions WHERE user_id = ?', c.user.id);
-  const hashes = await trialHashes(c, profile);
-  if (sub?.trial_used) throw new HttpError(409, 'trial_used');
-  for (const hsh of hashes) {
-    if (await first(c, 'SELECT 1 FROM trial_claims WHERE phone_hash = ?', hsh)) throw new HttpError(409, 'trial_used');
-  }
-  const t = nowSec();
-  const until = Math.max(sub?.pro_until || 0, t) + TRIAL_DAYS * DAY;
-  await c.env.DB.batch([
-    ...hashes.map((hsh) => c.env.DB.prepare('INSERT OR IGNORE INTO trial_claims(phone_hash, created_at) VALUES(?, ?)').bind(hsh, t)),
-    c.env.DB.prepare('UPDATE subscriptions SET pro_until = ?, trial_used = 1 WHERE user_id = ?').bind(until, c.user.id),
-  ]);
-  return { ok: true, until };
 });
 
 route('POST', '/billing/claim', async (c) => {
@@ -551,9 +540,10 @@ route('POST', '/billing/claim', async (c) => {
   await rateLimit(c, `claim:${c.user.id}`, 5, 86400);
   const b = await readJson(c.request);
   const method = oneOf(b.method, ['bank', 'cash']);
+  const plan = oneOf(b.plan || 'month', PLANS);
   const code = await payCode(c, c.user.id);
-  await run(c, `INSERT INTO payment_claims(id, user_id, code, method, created_at) VALUES(?,?,?,?,?)`,
-    crypto.randomUUID(), c.user.id, code, method, nowSec());
+  await run(c, `INSERT INTO payment_claims(id, user_id, code, method, plan, created_at) VALUES(?,?,?,?,?,?)`,
+    crypto.randomUUID(), c.user.id, code, method, plan, nowSec());
   return { ok: true, code };
 });
 
@@ -565,13 +555,14 @@ const ADMIN_WORKER = `SELECT u.id, u.name, u.phone, u.email, p.whatsapp, p.trade
 route('GET', '/admin/claims', async (c) => {
   requireAdmin(c);
   const claims = await all(c,
-    `SELECT k.id, k.method, k.created_at, k.code, w.* FROM payment_claims k
+    `SELECT k.id, k.method, k.plan, k.created_at, k.code, w.* FROM payment_claims k
        JOIN (${ADMIN_WORKER}) w ON w.id = k.user_id
       WHERE k.status = 'pending' ORDER BY k.created_at ASC LIMIT 100`);
   const recent = await all(c,
-    `SELECT y.code, y.months, y.amount, y.created_at, u.name FROM payments y LEFT JOIN users u ON u.id = y.user_id
+    `SELECT y.code, y.plan, y.days, y.amount, y.created_at, u.name FROM payments y LEFT JOIN users u ON u.id = y.user_id
       ORDER BY y.created_at DESC LIMIT 20`);
-  return { claims, recent, price: price(c) };
+  for (const w of claims) w.bonus = await bonusAvailable(c, w.id, [w.whatsapp, w.phone]);
+  return { claims, recent, prices: prices(c), planDays: PLAN_DAYS, bonusDays: BONUS_DAYS };
 });
 
 route('GET', '/admin/lookup', async (c) => {
@@ -580,6 +571,7 @@ route('GET', '/admin/lookup', async (c) => {
   if (!/^MLM-[A-Z0-9]{5}$/.test(code)) throw new HttpError(400, 'invalid_input');
   const w = await first(c, `${ADMIN_WORKER} WHERE s.pay_code = ?`, code);
   if (!w) throw new HttpError(404, 'not_found');
+  w.bonus = await bonusAvailable(c, w.id, [w.whatsapp, w.phone]);
   return { worker: w };
 });
 
@@ -587,18 +579,26 @@ route('POST', '/admin/activate', async (c) => {
   requireAdmin(c);
   const b = await readJson(c.request);
   const code = str(b.code, { min: 9, max: 9 }).toUpperCase();
-  const months = int(b.months, { min: 1, max: 12 });
-  const sub = await first(c, 'SELECT user_id, pro_until FROM subscriptions WHERE pay_code = ?', code);
+  const plan = oneOf(b.plan, PLANS);
+  const sub = await first(c,
+    `SELECT s.user_id, s.pro_until, u.phone, p.whatsapp FROM subscriptions s
+       JOIN users u ON u.id = s.user_id LEFT JOIN profiles p ON p.user_id = s.user_id WHERE s.pay_code = ?`, code);
   if (!sub) throw new HttpError(404, 'not_found');
+  const phones = [sub.whatsapp, sub.phone];
+  const bonus = await bonusAvailable(c, sub.user_id, phones);
+  const days = PLAN_DAYS[plan] + (bonus ? BONUS_DAYS : 0);
+  const amount = prices(c)[plan];
   const t = nowSec();
-  const until = Math.max(sub.pro_until || 0, t) + months * PERIOD_DAYS * DAY;
+  const until = Math.max(sub.pro_until || 0, t) + days * DAY;
   await c.env.DB.batch([
-    c.env.DB.prepare('UPDATE subscriptions SET pro_until = ? WHERE user_id = ?').bind(until, sub.user_id),
-    c.env.DB.prepare('INSERT INTO payments(id, user_id, code, months, amount, admin_id, created_at) VALUES(?,?,?,?,?,?,?)')
-      .bind(crypto.randomUUID(), sub.user_id, code, months, months * price(c), c.user.id, t),
+    c.env.DB.prepare('UPDATE subscriptions SET pro_until = ?, bonus_used = 1 WHERE user_id = ?').bind(until, sub.user_id),
+    ...(bonus ? (await phoneHashes(phones)).map((hsh) =>
+      c.env.DB.prepare('INSERT OR IGNORE INTO bonus_claims(phone_hash, created_at) VALUES(?, ?)').bind(hsh, t)) : []),
+    c.env.DB.prepare('INSERT INTO payments(id, user_id, code, plan, days, amount, admin_id, created_at) VALUES(?,?,?,?,?,?,?,?)')
+      .bind(crypto.randomUUID(), sub.user_id, code, plan, days, amount, c.user.id, t),
     c.env.DB.prepare(`UPDATE payment_claims SET status = 'done', handled_at = ? WHERE user_id = ? AND status = 'pending'`).bind(t, sub.user_id),
   ]);
-  return { ok: true, until };
+  return { ok: true, until, days, bonus };
 });
 
 route('POST', '/admin/claims/:id/reject', async (c) => {

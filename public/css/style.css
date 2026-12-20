@@ -555,3 +555,21 @@ dialog.lightbox::backdrop { background: rgba(10, 10, 12, 0.95); }
   dialog.sheet { width: min(560px, 92vw); margin: auto; }
   .sheet-in { border: 1px solid var(--line); border-radius: 20px; }
 }
+
+/* Pro: monthly or yearly */
+.plan-picker { display: grid; gap: var(--s2); border: 0; margin: 0; padding: 0; min-width: 0; }
+.plan-picker legend { padding: 0; margin-bottom: var(--s2); }
+.plan-pick { display: flex; gap: var(--s3); align-items: flex-start; padding: var(--s3) var(--s4); background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-card); cursor: pointer; }
+.plan-pick:has(input:checked) { border: 2px solid var(--accent); padding: calc(var(--s3) - 1px) calc(var(--s4) - 1px); background: var(--accent-soft); }
+.plan-pick:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.plan-pick input { width: 20px; height: 20px; margin: 3px 0 0; flex: none; accent-color: var(--accent); }
+.pp-body { display: grid; gap: 4px; flex: 1; min-width: 0; }
+.pp-top { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s3); }
+.pp-top strong { font-size: var(--fs-md); }
+.pp-price { display: inline-flex; align-items: baseline; gap: 4px; }
+.pp-price .price { font-size: var(--fs-lg); font-weight: 800; }
+.pp-price .per { font-size: 0.8125rem; font-weight: 600; color: var(--text-3); }
+.pp-sub { font-size: var(--fs-sm); color: var(--text-2); }
+.pp-bonus { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); font-weight: 700; color: var(--accent-text); }
+.pp-bonus svg { width: 16px; height: 16px; flex: none; color: var(--icon); }
+.text-link { justify-self: start; font-size: var(--fs-sm); font-weight: 700; color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px; }

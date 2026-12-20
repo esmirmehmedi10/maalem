@@ -1368,26 +1368,37 @@ async function proView(query) {
       rows.map(([label, free, pro]) => h('tr', {}, h('th', { scope: 'row' }, label), h('td', {}, free), h('td', { class: 'pro' }, pro))),
       h('tr', { class: 'price-row' }, h('th', { scope: 'row' }, t('row_price')),
         h('td', {}, h('b', {}, money(0))),
-        h('td', { class: 'pro' }, h('b', {}, money(b.price)), h('span', { class: 'per' }, t('per_month'))))));
+        h('td', { class: 'pro' }, h('b', {}, money(b.prices.month)), h('span', { class: 'per' }, t('per_month'))))));
 
   const status = b.pro.active ? h('div', { class: 'form-note' }, h('strong', {}, t('pro_until', { d: fmtDate(b.pro.until) }))) : null;
-  const offer = b.trialAvailable
-    ? h('div', { class: 'offer' }, icon('spark'), h('div', {}, h('strong', {}, t('trial_offer_t')), h('p', {}, t('trial_offer'))))
+  const offer = b.bonus
+    ? h('div', { class: 'offer' }, icon('spark'), h('div', {}, h('strong', {}, t('bonus_t')), h('p', {}, t('bonus_offer'))))
     : null;
-  const actions = h('div', { class: 'stack', style: 'gap:8px' });
-  if (b.trialAvailable) {
-    const btn = h('button', { class: 'btn primary block', type: 'button', onclick: async () => {
-      try {
-        const r = await busy(btn, () => api('POST', '/billing/trial'));
-        S.me = await api('GET', '/me');
-        toast(t('pro_started', { d: fmtDate(r.until) }));
-        location.hash = '/me';
-      } catch (e) { toast(errMsg(e)); }
-    } }, t('trial_start'));
-    actions.append(btn);
-  } else {
-    actions.append(h('a', { class: 'btn primary block', href: '#/pro/pay' }, t(b.pro.active ? 'extend_pro' : 'go_pro', { p: money(b.price) })));
-  }
+
+  // Monthly or yearly: the yearly card shows what it saves against twelve months.
+  const save = b.prices.month * 12 - b.prices.year;
+  const perMonth = Math.round(b.prices.year / 12);
+  const planCard = (plan, checked) => h('label', { class: 'plan-pick' },
+    h('input', { type: 'radio', name: 'plan', value: plan, checked }),
+    h('span', { class: 'pp-body' },
+      h('span', { class: 'pp-top' },
+        h('strong', {}, t(plan === 'year' ? 'plan_year' : 'plan_month')),
+        h('span', { class: 'pp-price' }, h('b', { class: 'price' }, money(b.prices[plan])), h('span', { class: 'per' }, t(plan === 'year' ? 'per_year' : 'per_month')))),
+      plan === 'year' && save > 0 ? h('span', { class: 'pp-sub' }, t('year_save', { m: money(perMonth), s: money(save) })) : null,
+      b.bonus ? h('span', { class: 'pp-bonus' }, icon('spark'), t(plan === 'year' ? 'bonus_year_l' : 'bonus_month_l', { p: money(b.prices[plan]) })) : null));
+  const picker = h('fieldset', { class: 'plan-picker' }, h('legend', { class: 'sub-title' }, t('choose_plan')),
+    planCard('month', true), planCard('year', false));
+  const chosen = () => picker.querySelector('input:checked')?.value || 'month';
+  const goBtn = h('a', { class: 'btn primary block', href: '#/pro/pay?plan=month' });
+  const syncBtn = () => {
+    const plan = chosen();
+    goBtn.href = `#/pro/pay?plan=${plan}`;
+    goBtn.textContent = t('pay_continue', { p: money(b.prices[plan]) });
+  };
+  picker.addEventListener('change', syncBtn);
+  syncBtn();
+
+  const actions = h('div', { class: 'stack', style: 'gap:8px' }, goBtn);
   if (!b.pro.active) actions.append(h('a', { class: 'btn text block', href: isNew ? `#/w/${S.me.user.id}` : '#/me' }, t('stay_free')));
   actions.append(h('p', { class: 'hint', style: 'text-align:center' }, t('pro_renew_note')));
 
@@ -1395,10 +1406,10 @@ async function proView(query) {
     body: h('div', { class: 'narrow stack' },
       isNew ? stepsBar(3, 3, t('step_plan')) : null,
       h('p', { class: 'lead', style: 'margin:0' }, t('pro_lead')),
-      status, table, offer, actions) });
+      status, table, offer, picker, actions) });
 }
 
-async function payView() {
+async function payView(query) {
   if (requireSignin('/pro/pay', 'me')) return null;
   if (!S.me.profile) { location.hash = '/profile'; return null; }
   S.title = t('pay_title');
@@ -1406,13 +1417,18 @@ async function payView() {
   if (failed) return failed;
   const code = b.code;
   const support = S.config.support;
+  const plan = new URLSearchParams(query || '').get('plan') === 'year' ? 'year' : 'month';
+  const planName = t(plan === 'year' ? 'plan_year' : 'plan_month');
+  const receipt = encodeURIComponent(t('wa_receipt', { c: code, p: `${planName} · ${money(b.prices[plan])}` }));
 
   const copyBtn = h('button', { class: 'icon-btn', type: 'button', 'aria-label': t('copy'), title: t('copy'), onclick: async () => {
     try { await navigator.clipboard.writeText(code); toast(t('copied')); } catch { getSelection().selectAllChildren(codeEl); }
   } }, icon('copy'));
   const codeEl = h('b', { class: 'mono', dir: 'ltr' }, code);
   const summary = h('div', { class: 'card stack', style: 'gap:10px' },
-    h('div', { class: 'pay-line' }, h('strong', {}, t('pay_month')), h('b', { class: 'price' }, money(b.price))),
+    h('div', { class: 'pay-line' }, h('strong', {}, t(plan === 'year' ? 'pay_year' : 'pay_month')), h('b', { class: 'price' }, money(b.prices[plan]))),
+    b.bonus ? h('p', { class: 'pp-bonus' }, icon('spark'), t('pay_bonus')) : null,
+    h('a', { class: 'text-link', href: '#/pro' }, t('change_plan')),
     h('p', { class: 'hint' }, t('pay_code_l')),
     h('div', { class: 'pay-code' }, codeEl, copyBtn));
 
@@ -1439,10 +1455,10 @@ async function payView() {
     const methods = (b.pay.rib ? ['bank', 'cash'] : ['cash']);
     const radios = h('fieldset', { class: 'radio-list' }, h('legend', {}, t('paid_how')),
       methods.map((m, i) => h('label', {}, h('input', { type: 'radio', name: 'method', value: m, checked: i === 0 }), h('span', {}, t(m === 'bank' ? 'pay_bank' : 'pay_cash')))));
-    const claim = () => api('POST', '/billing/claim', { method: radios.querySelector('input:checked')?.value || methods[0] });
+    const claim = () => api('POST', '/billing/claim', { plan, method: radios.querySelector('input:checked')?.value || methods[0] });
     // With a support number the receipt goes to WhatsApp in a new tab; the notice is recorded at the same time.
     const btn = support
-      ? h('a', { class: 'btn wa block', href: `https://wa.me/${support}?text=${encodeURIComponent(t('wa_receipt', { c: code }))}`, target: '_blank', rel: 'noopener noreferrer',
+      ? h('a', { class: 'btn wa block', href: `https://wa.me/${support}?text=${receipt}`, target: '_blank', rel: 'noopener noreferrer',
         onclick: () => { claim().then(showPending, (e) => toast(errMsg(e))); } }, icon('wa'), t('i_paid'))
       : h('button', { class: 'btn primary block', type: 'button', onclick: async () => {
         try { await busy(btn, claim); showPending(); } catch (e) { toast(errMsg(e)); }
@@ -1450,7 +1466,7 @@ async function payView() {
     paid = h('div', { class: 'stack', style: 'margin-top:24px' }, radios, btn, h('p', { class: 'hint' }, t('pay_note')));
   } else {
     ways = h('div', { class: 'form-note', style: 'margin-top:16px' }, t('pay_missing'),
-      support ? h('div', { style: 'margin-top:12px' }, h('a', { class: 'btn wa', href: `https://wa.me/${support}?text=${encodeURIComponent(t('wa_receipt', { c: code }))}`, target: '_blank', rel: 'noopener noreferrer' }, icon('wa'), t('footer_support'))) : null);
+      support ? h('div', { style: 'margin-top:12px' }, h('a', { class: 'btn wa', href: `https://wa.me/${support}?text=${receipt}`, target: '_blank', rel: 'noopener noreferrer' }, icon('wa'), t('footer_support'))) : null);
   }
   return page({ nav: 'me', head: pageHead(t('pay_title'), '/pro'), body: h('div', { class: 'narrow' }, pendingNote, summary, ways, paid) });
 }
@@ -1464,18 +1480,21 @@ async function adminView() {
     return page({ nav: 'me', head: pageHead(t('admin_title'), '/me'), body: errorBox(e, go) });
   }
   const now = Date.now() / 1000;
-  const activate = async (code, months) => {
-    const ok = await confirmSheet(t('admin_confirm_t'), t('admin_confirm_b', { a: money(months * d.price), c: code }), t('admin_confirm_ok'));
+  const activate = async (code, plan) => {
+    const ok = await confirmSheet(t('admin_confirm_t'), t('admin_confirm_b', { a: money(d.prices[plan]), c: code }), t('admin_confirm_ok'));
     if (!ok) return;
-    try { const r = await api('POST', '/admin/activate', { code, months }); toast(t('pro_started', { d: fmtDate(r.until) })); go(); } catch (e) { toast(errMsg(e)); }
+    try { const r = await api('POST', '/admin/activate', { code, plan }); toast(t('pro_started', { d: fmtDate(r.until) })); go(); } catch (e) { toast(errMsg(e)); }
   };
-  const workerBox = (w, top, extra) => h('div', { class: 'card stack', style: 'gap:8px' },
+  const planLabel = (plan) => `${t(plan === 'year' ? 'plan_year' : 'plan_month')} · ${money(d.prices[plan])}`;
+  const workerBox = (w, top, extra, wanted) => h('div', { class: 'card stack', style: 'gap:8px' },
     top,
     h('div', { class: 'pay-line' }, h('strong', { dir: 'auto' }, w.name), h('b', { class: 'mono', dir: 'ltr' }, w.code)),
     h('div', { class: 'row' }, h('span', {}, `${tr('trades', w.trade)} · ${tr('cities', w.city)}`), h('span', { dir: 'ltr' }, w.whatsapp)),
     h('div', { class: 'row' }, w.pro_until > now ? h('span', { class: 'tag pro' }, t('pro_until', { d: fmtDate(w.pro_until) })) : h('span', { class: 'tag closed' }, t('admin_free'))),
+    wanted ? h('strong', {}, t('admin_wants', { p: planLabel(wanted) })) : null,
+    w.bonus ? h('p', { class: 'pp-bonus' }, icon('spark'), t('admin_bonus')) : null,
     h('div', { class: 'actions', style: 'margin-top:4px' },
-      [1, 3].map((m) => h('button', { class: m === 1 ? 'btn primary small' : 'btn ghost small', type: 'button', onclick: () => activate(w.code, m) }, t('admin_add', { n: fmt(m) }))),
+      ['month', 'year'].map((plan) => h('button', { class: plan === (wanted || 'month') ? 'btn primary small' : 'btn ghost small', type: 'button', onclick: () => activate(w.code, plan) }, t(plan === 'year' ? 'admin_act_year' : 'admin_act_month'))),
       extra));
 
   const claims = d.claims.length
@@ -1483,7 +1502,7 @@ async function adminView() {
       h('div', { class: 'row' }, h('span', { class: 'with-icon' }, icon(k.method === 'bank' ? 'bank' : 'cash'), t(k.method === 'bank' ? 'pay_bank' : 'pay_cash')), h('span', {}, ago(k.created_at))),
       h('button', { class: 'btn text', type: 'button', onclick: async () => {
         try { await api('POST', `/admin/claims/${k.id}/reject`); go(); } catch (e) { toast(errMsg(e)); }
-      } }, t('admin_reject')))))
+      } }, t('admin_reject')), k.plan)))
     : h('div', { class: 'empty plain' }, h('p', {}, t('admin_none')));
 
   const codeIn = h('input', { type: 'text', name: 'code', placeholder: 'MLM-XXXXX', autocomplete: 'off', dir: 'ltr', style: 'text-transform:uppercase' });
@@ -1500,7 +1519,7 @@ async function adminView() {
 
   const recent = d.recent.length
     ? h('div', {}, d.recent.map((y) => h('div', { class: 'link-row' },
-      h('div', {}, h('div', { class: 't', dir: 'auto' }, y.name || '—'), h('div', { class: 's' }, `${y.code} · ${t('admin_add', { n: fmt(y.months) })} · ${ago(y.created_at)}`)),
+      h('div', {}, h('div', { class: 't', dir: 'auto' }, y.name || '—'), h('div', { class: 's' }, `${y.code} · ${t(y.plan === 'year' ? 'plan_year' : 'plan_month')} · ${ago(y.created_at)}`)),
       h('b', { class: 'price' }, money(y.amount)))))
     : h('div', { class: 'empty plain' }, h('p', {}, t('none_yet')));
 
@@ -1536,7 +1555,7 @@ async function aboutView() {
 
 async function textView(titleKey, parasKey) {
   S.title = t(titleKey);
-  return page({ nav: '', head: pageHead(t(titleKey), ''), body: h('div', { class: 'prose' }, t(parasKey).map((p) => h('p', {}, p.replace('{p}', fmt(S.config?.pro?.price ?? 49))))) });
+  return page({ nav: '', head: pageHead(t(titleKey), ''), body: h('div', { class: 'prose' }, t(parasKey).map((p) => h('p', {}, p.replace('{p}', fmt(S.config?.pro?.prices?.month ?? 49)).replace('{y}', fmt(S.config?.pro?.prices?.year ?? 490))))) });
 }
 
 async function notFoundView() {
@@ -1563,7 +1582,7 @@ const ROUTES = [
   [/^\/me$/, meView],
   [/^\/profile$/, profileView],
   [/^\/pro$/, proView, true],
-  [/^\/pro\/pay$/, payView],
+  [/^\/pro\/pay$/, payView, true],
   [/^\/admin$/, adminView],
   [/^\/about$/, aboutView],
   [/^\/privacy$/, () => textView('privacy_title', 'privacy_p')],

@@ -144,14 +144,28 @@ check('owner cannot offer on own job', r.status === 403);
 r = await alice.req('POST', `/jobs/${jid}/offers`, { price: 250 });
 check('free maalem cannot answer requests', r.status === 403 && r.data.error === 'need_pro', JSON.stringify(r.data));
 r = await alice.req('GET', '/billing');
-check('billing shows code and trial', r.status === 200 && /^MLM-[A-Z0-9]{5}$/.test(r.data.code) && r.data.trialAvailable === true && r.data.pro.active === false && r.data.price === 49, JSON.stringify(r.data));
+check('billing shows code, prices and bonus', r.status === 200 && /^MLM-[A-Z0-9]{5}$/.test(r.data.code) && r.data.bonus === true && r.data.pro.active === false && r.data.prices.month === 49 && r.data.prices.year === 490, JSON.stringify(r.data));
 const aliceCode = r.data.code;
 r = await bob.req('GET', '/billing');
 check('billing needs a maalem page', r.status === 403);
 r = await alice.req('POST', '/billing/trial');
-check('free month starts', r.status === 200 && r.data.until > Date.now() / 1000 + 29 * 86400, JSON.stringify(r.data));
-r = await alice.req('POST', '/billing/trial');
-check('free month only once', r.status === 409 && r.data.error === 'trial_used');
+check('no free trial without paying', r.status === 404);
+r = await alice.req('POST', '/billing/claim', { method: 'cash', plan: 'month' });
+check('maalem says they paid a month', r.status === 200 && r.data.code === aliceCode);
+r = await alice.req('POST', '/billing/claim', { method: 'cash', plan: 'week' });
+check('unknown plan refused', r.status === 400);
+r = await alice.req('GET', '/admin/claims');
+check('non-admin cannot see claims', r.status === 403);
+const admin = new Client();
+r = await admin.req('POST', '/auth/register', { name: 'Admin', id: '0600000099', password: 'admin pass 123' });
+if (r.status === 409) r = await admin.req('POST', '/auth/login', { id: '0600000099', password: 'admin pass 123' });
+r = await admin.req('GET', '/admin/claims');
+check('admin sees pending claim with plan and bonus', r.status === 200 && r.data.claims.some((k) => k.code === aliceCode && k.plan === 'month' && k.bonus === true), JSON.stringify(r.data).slice(0, 300));
+r = await admin.req('POST', '/admin/activate', { code: aliceCode, plan: 'month' });
+const firstUntil = r.data.until;
+check('first payment: 1 month + 1 month free', r.status === 200 && r.data.bonus === true && r.data.days === 60 && firstUntil > Date.now() / 1000 + 59 * 86400, JSON.stringify(r.data));
+r = await alice.req('GET', '/billing');
+check('bonus only once', r.data.bonus === false && r.data.pro.active === true);
 r = await alice.req('GET', '/me');
 check('me shows Pro', r.data.pro?.active === true);
 r = await alice.req('POST', `/jobs/${jid}/offers`, { price: 250, message: 'Appelez-moi au 06 12 34 56 78' });
@@ -191,23 +205,20 @@ check('ordinary numbers allowed', r.status === 200, JSON.stringify(r.data));
 r = await alice.req('PUT', '/profile', { trade: 'plumber', city: 'casablanca', bio: 'Appelez 0612345678', whatsapp: aliceWa });
 check('number in bio blocked', r.status === 400 && r.data.error === 'no_contact');
 
-// admin confirms a payment (ADMINS in .dev.vars)
-r = await alice.req('POST', '/billing/claim', { method: 'bank' });
-check('maalem says they paid', r.status === 200 && r.data.code === aliceCode);
-r = await alice.req('GET', '/admin/claims');
-check('non-admin cannot see claims', r.status === 403);
-const admin = new Client();
-r = await admin.req('POST', '/auth/register', { name: 'Admin', id: '0600000099', password: 'admin pass 123' });
-if (r.status === 409) r = await admin.req('POST', '/auth/login', { id: '0600000099', password: 'admin pass 123' });
+// a second payment, for a year (ADMINS in .dev.vars)
+r = await alice.req('POST', '/billing/claim', { method: 'bank', plan: 'year' });
+check('maalem says they paid a year', r.status === 200);
 r = await admin.req('GET', '/admin/claims');
-check('admin sees pending claim', r.status === 200 && r.data.claims.some((k) => k.code === aliceCode), JSON.stringify(r.data).slice(0, 300));
+check('admin sees yearly claim', r.data.claims.some((k) => k.code === aliceCode && k.plan === 'year' && k.bonus === false));
 r = await admin.req('GET', `/admin/lookup?code=${aliceCode}`);
 check('admin finds maalem by code', r.status === 200 && r.data.worker.whatsapp === aliceIntl);
 const before = r.data.worker.pro_until;
-r = await admin.req('POST', '/admin/activate', { code: aliceCode, months: 1 });
-check('admin adds a paid month', r.status === 200 && r.data.until === before + 30 * 86400, JSON.stringify(r.data));
+r = await admin.req('POST', '/admin/activate', { code: aliceCode, plan: 'year' });
+check('a year adds 365 days, no second bonus', r.status === 200 && r.data.bonus === false && r.data.until === before + 365 * 86400, JSON.stringify(r.data));
 r = await admin.req('GET', '/admin/claims');
-check('claim handled', !r.data.claims.some((k) => k.code === aliceCode) && r.data.recent.some((y) => y.code === aliceCode && y.amount === 49));
+check('claims handled, amounts recorded', !r.data.claims.some((k) => k.code === aliceCode)
+  && r.data.recent.some((y) => y.code === aliceCode && y.plan === 'year' && y.amount === 490)
+  && r.data.recent.some((y) => y.code === aliceCode && y.plan === 'month' && y.amount === 49 && y.days === 60));
 r = await anon.req('GET', '/workers?trade=plumber&city=casablanca');
 check('Pro maalem listed first', r.data.items[0]?.pro === 1, JSON.stringify(r.data.items.slice(0, 2)));
 

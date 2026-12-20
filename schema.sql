@@ -115,16 +115,12 @@ CREATE TABLE IF NOT EXISTS subscriptions (
   user_id    TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   pro_until  INTEGER NOT NULL DEFAULT 0,
   pay_code   TEXT UNIQUE,
-  trial_used INTEGER NOT NULL DEFAULT 0
-);
--- One free month per phone number, kept after an account is deleted.
-CREATE TABLE IF NOT EXISTS trial_claims (phone_hash TEXT PRIMARY KEY, created_at INTEGER NOT NULL);
+  bonus_used INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS bonus_claims (phone_hash TEXT PRIMARY KEY, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS payment_claims (
   id TEXT PRIMARY KEY, user_id TEXT NOT NULL, code TEXT NOT NULL, method TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'pending', created_at INTEGER NOT NULL, handled_at INTEGER
-);
+  plan TEXT NOT NULL DEFAULT 'month', status TEXT NOT NULL DEFAULT 'pending', created_at INTEGER NOT NULL, handled_at INTEGER);
 CREATE INDEX IF NOT EXISTS idx_claims_status ON payment_claims(status, created_at);
 CREATE TABLE IF NOT EXISTS payments (
-  id TEXT PRIMARY KEY, user_id TEXT NOT NULL, code TEXT NOT NULL, months INTEGER NOT NULL,
-  amount INTEGER NOT NULL, admin_id TEXT NOT NULL, created_at INTEGER NOT NULL
-);
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL, code TEXT NOT NULL, plan TEXT NOT NULL,
+  days INTEGER NOT NULL, amount INTEGER NOT NULL, admin_id TEXT NOT NULL, created_at INTEGER NOT NULL);
