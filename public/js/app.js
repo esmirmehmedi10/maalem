@@ -340,8 +340,8 @@ async function homeView() {
     h('div', { class: 'top-row' }, h('div', { class: 'brand' }, logoMark(), BRAND), langSwitch()),
     h('div', { class: 'hero' }, h('h1', {}, t('hero')), h('p', {}, t('hero_sub')),
       S.me.user ? null : h('div', { class: 'hero-cta' },
-        h('a', { class: 'cta-tile', href: '#/join/worker' }, h('span', {}, t('join_worker')), h('span', { class: 'flip' }, icon('chevron'))),
-        h('a', { class: 'cta-tile', href: '#/join/client' }, h('span', {}, t('join_client')), h('span', { class: 'flip' }, icon('chevron'))))),
+        h('a', { class: 'cta-tile', href: '#/join/worker' }, watermark('worker'), h('span', {}, t('join_worker'))),
+        h('a', { class: 'cta-tile', href: '#/join/client' }, watermark('client'), h('span', {}, t('join_client'))))),
     h('label', { class: 'city-pick' }, h('span', { class: 'sr' }, t('f_city')),
       select(cityOptions(true), f.city, (v) => { f.city = v; store.set('city', v); S.jobFilters.city = v; S.scrollToList = true; go(); })));
 
