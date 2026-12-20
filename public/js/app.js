@@ -1,4 +1,5 @@
-import { dict, LANGS, TRADE_EMOJI } from './i18n.js';
+import { dict, LANGS } from './i18n.js';
+import { tradeIcon } from './icons.js';
 
 /* ---------- state and helpers ---------- */
 
@@ -276,7 +277,7 @@ function workerCard(w) {
   const idx = Math.max(0, S.config.trades.indexOf(w.trade)) % 5;
   return h('a', { class: 'wcard', href: `#/w/${w.id}` },
     h('div', { class: 'cover', 'data-c': w.cover ? null : idx },
-      w.cover ? h('img', { src: imgUrl(w.cover), alt: '', loading: 'lazy' }) : h('span', { class: 'em' }, TRADE_EMOJI[w.trade] || '🧰')),
+      w.cover ? h('img', { src: imgUrl(w.cover), alt: '', loading: 'lazy' }) : tradeIcon(w.trade)),
     h('div', { class: 'wmeta' },
       avatar(w.name, w.avatar_key),
       h('div', { class: 'who' },
@@ -293,7 +294,7 @@ function jobCard(j, showStatus = false) {
       h('span', {}, ago(j.created_at))),
     h('h3', { dir: 'auto' }, j.title),
     h('div', { class: 'row' },
-      h('span', {}, `${TRADE_EMOJI[j.trade] || ''} ${tr('trades', j.trade)}`),
+      h('span', { class: 'with-icon' }, tradeIcon(j.trade), tr('trades', j.trade)),
       h('span', {}, tr('cities', j.city)),
       j.budget ? h('span', {}, t('budget'), ': ', h('b', {}, money(j.budget))) : null,
       h('span', {}, offersLabel(j.offers_count))),
@@ -342,7 +343,7 @@ async function homeView() {
     trades.map((k, i) => h('button', {
       class: `tile c${i % 5}`, type: 'button', 'aria-pressed': String(f.trade === k),
       onclick: () => { f.trade = f.trade === k ? '' : k; S.scrollToList = true; go(); },
-    }, h('span', { class: 'em' }, TRADE_EMOJI[k] || '🧰'), h('span', { class: 'lb' }, tr('trades', k)))),
+    }, tradeIcon(k), h('span', { class: 'lb' }, tr('trades', k)))),
     h('button', { class: 'tile more', type: 'button', onclick: () => { S.tradesOpen = !open; go(); } },
       h('span', { class: 'em' }, open ? '−' : '+'), h('span', { class: 'lb' }, open ? t('show_less') : t('show_more'))));
 
@@ -468,7 +469,7 @@ async function jobView(id) {
       h('span', { class: 'tag ' + (j.status === 'open' ? 'open' : 'closed') }, j.status === 'open' ? t('job_open') : t('job_closed')),
       h('span', { class: 'hint' }, ago(j.created_at))),
     h('h2', { class: 'job-title', dir: 'auto' }, j.title),
-    h('p', { class: 'where' }, `${TRADE_EMOJI[j.trade] || ''} ${tr('trades', j.trade)} · ${tr('cities', j.city)}`),
+    h('p', { class: 'where with-icon' }, tradeIcon(j.trade), `${tr('trades', j.trade)} · ${tr('cities', j.city)}`),
     j.budget ? h('p', {}, t('budget'), ': ', h('b', {}, money(j.budget))) : null,
     j.description ? h('p', { class: 'bio', dir: 'auto' }, j.description) : null,
     j.image_key ? h('img', { class: 'thumb', src: imgUrl(j.image_key), alt: '' }) : null);

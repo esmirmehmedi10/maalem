@@ -1,12 +1,5 @@
 // All visible text, in French, Arabic and English.
-// Trades and cities use the same keys as functions/_lib/constants.js.
-
-export const TRADE_EMOJI = {
-  plumber: '🔧', electrician: '⚡', painter: '🎨', mason: '🧱', tiler: '🔳', carpenter: '📐',
-  ac: '❄️', mechanic: '🚗', plasterer: '🏗️', aluminum: '🚪', welder: '🔥', appliance: '🔌',
-  phone: '📱', locksmith: '🔑', gardener: '🌿', car_electric: '🔋', cleaning: '🧹',
-  movers: '🚚', solar: '☀️', decorator: '🛋️', other: '🧰',
-};
+// Trades and cities use the same keys as functions/_lib/constants.js (their icons are in icons.js).
 
 export const LANGS = [
   { code: 'fr', short: 'FR', name: 'Français', dir: 'ltr' },
