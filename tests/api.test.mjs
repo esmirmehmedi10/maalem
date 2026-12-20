@@ -55,6 +55,25 @@ const again = new Client();
 r = await again.req('POST', '/auth/login', { email: `hassan${suffix}@test.ma`, password: 'correct horse 1' });
 check('login works', r.status === 200 && again.cookie.startsWith('mid='));
 
+// Phone number + password, for people without email
+const phoneUser = new Client();
+const carolPhone = '06' + String(Date.now()).slice(-8);
+r = await phoneUser.req('POST', '/auth/register', { name: 'Brahim', id: carolPhone.replace(/(\d{2})(?=\d)/g, '$1 '), password: 'phone pass 123' });
+check('register with phone number', r.status === 200 && phoneUser.cookie.startsWith('mid='), JSON.stringify(r.data));
+r = await phoneUser.req('GET', '/me');
+check('phone account stored in +212 form', r.data.user?.phone === '+212' + carolPhone.slice(1) && !r.data.user.email, JSON.stringify(r.data));
+r = await anon.req('POST', '/auth/register', { name: 'Dup', id: '+212' + carolPhone.slice(1), password: 'phone pass 123' });
+check('duplicate phone rejected', r.status === 409 && r.data.error === 'phone_taken', JSON.stringify(r.data));
+const phoneUser2 = new Client();
+r = await phoneUser2.req('POST', '/auth/login', { id: carolPhone, password: 'phone pass 123' });
+check('login with phone number', r.status === 200 && phoneUser2.cookie.startsWith('mid='), JSON.stringify(r.data));
+r = await anon.req('POST', '/auth/login', { id: carolPhone, password: 'wrong password' });
+check('phone login wrong password -> 401', r.status === 401);
+r = await anon.req('POST', '/auth/login', { id: 'not a phone', password: 'x' });
+check('login rejects bad identifier', r.status === 400);
+r = await anon.req('GET', '/config');
+check('config exposes support (null when unset)', 'support' in r.data);
+
 // CSRF
 const csrf = await fetch(BASE + '/api/auth/logout', { method: 'POST', headers: { cookie: alice.cookie } });
 check('POST without X-Requested-With blocked', csrf.status === 403);

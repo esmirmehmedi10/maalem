@@ -37,9 +37,22 @@ function filterParam(c, name, list) {
 route('GET', '/config', async (c) => ({
   googleClientId: c.env.GOOGLE_CLIENT_ID || null,
   phone: Boolean(c.env.TWILIO_ACCOUNT_SID || c.env.DEV_MODE === '1'),
+  // Optional WhatsApp number for the help links (SUPPORT_WHATSAPP in wrangler.toml [vars]).
+  support: supportNumber(c.env.SUPPORT_WHATSAPP),
   trades: TRADES,
   cities: CITIES,
 }));
+
+function supportNumber(v) {
+  if (!v) return null;
+  try { return normPhone(String(v)).slice(1); } catch { return null; }
+}
+
+// A sign-in identifier is either an email address or a phone number.
+function readIdentifier(v) {
+  const raw = str(v, { min: 5, max: 120 });
+  return raw.includes('@') ? { email: normEmail(raw) } : { phone: normPhone(raw) };
+}
 
 /* ---------- auth ---------- */
 
@@ -47,22 +60,26 @@ route('POST', '/auth/register', async (c) => {
   await rateLimit(c, `reg:${c.ip}`, 10, 3600);
   const b = await readJson(c.request);
   const name = str(b.name, { min: 2, max: 60 });
-  const email = normEmail(b.email);
+  // Either an email or a phone number: many workers have no email they use.
+  const { email = null, phone = null } = b.email !== undefined ? { email: normEmail(b.email) } : readIdentifier(b.phone ?? b.id);
   const password = str(b.password, { min: 8, max: 200, trim: false });
-  if (await first(c, 'SELECT 1 FROM users WHERE email = ?', email)) throw new HttpError(409, 'email_taken');
+  if (email && await first(c, 'SELECT 1 FROM users WHERE email = ?', email)) throw new HttpError(409, 'email_taken');
+  if (phone && await first(c, 'SELECT 1 FROM users WHERE phone = ?', phone)) throw new HttpError(409, 'phone_taken');
   const { hash, salt } = await hashPassword(password);
   const id = crypto.randomUUID();
-  await run(c, 'INSERT INTO users(id, name, email, pw_hash, pw_salt, created_at) VALUES(?,?,?,?,?,?)',
-    id, name, email, hash, salt, nowSec());
+  await run(c, 'INSERT INTO users(id, name, email, phone, pw_hash, pw_salt, created_at) VALUES(?,?,?,?,?,?,?)',
+    id, name, email, phone, hash, salt, nowSec());
   return startSession(c, id);
 });
 
 route('POST', '/auth/login', async (c) => {
   const b = await readJson(c.request);
-  const email = normEmail(b.email);
+  const ident = b.email !== undefined ? { email: normEmail(b.email) } : readIdentifier(b.id);
   const password = str(b.password, { min: 1, max: 200, trim: false });
-  await rateLimit(c, `login:${c.ip}:${email}`, 10, 900);
-  const u = await first(c, 'SELECT id, pw_hash, pw_salt FROM users WHERE email = ?', email);
+  await rateLimit(c, `login:${c.ip}:${ident.email || ident.phone}`, 10, 900);
+  const u = ident.email
+    ? await first(c, 'SELECT id, pw_hash, pw_salt FROM users WHERE email = ?', ident.email)
+    : await first(c, 'SELECT id, pw_hash, pw_salt FROM users WHERE phone = ?', ident.phone);
   const ok = await checkPassword(password, u?.pw_hash, u?.pw_salt);
   if (!u || !ok) throw new HttpError(401, 'bad_credentials');
   return startSession(c, u.id);

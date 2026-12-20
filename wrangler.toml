@@ -19,6 +19,9 @@ database_id = "67c7c591-67e5-4946-8a03-f4d060c39c13"
 # binding = "BUCKET"
 # bucket_name = "maalem-uploads"
 
-# Optional: Google sign-in. Paste your OAuth "Web client ID" (it is public, not a secret).
+# Optional settings. Uncomment [vars] and the lines you need.
+# GOOGLE_CLIENT_ID: Google sign-in, your OAuth "Web client ID" (it is public, not a secret).
+# SUPPORT_WHATSAPP: the WhatsApp number shown in the Help links and on "Forgot your password?".
 # [vars]
 # GOOGLE_CLIENT_ID = "1234567890-abc.apps.googleusercontent.com"
+# SUPPORT_WHATSAPP = "+212600000000"

@@ -4,7 +4,8 @@ A mobile-first marketplace to find tradespeople in Morocco (plumbers, electricia
 Workers show their past work with photos, clients post requests and receive offers, everyone talks on WhatsApp.
 
 - Languages: French, Arabic (right-to-left), English
-- Sign-in: email + password, Google, phone number + SMS code
+- Sign-in: phone number (or email) + password, Google, phone number + SMS code
+- French, Arabic (right to left) and English
 - Hosting: one Cloudflare Worker (serves the site and the API), Cloudflare D1 (database)
 - No build step. No framework. Vanilla JS in `public/`.
 
@@ -39,6 +40,8 @@ Every push to `main` redeploys the site. When it finishes, open the `*.workers.d
 **Phone + SMS**: needs an SMS provider. The code uses Twilio. In the Worker add three secrets under Settings → Variables and Secrets:
 `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` (your Twilio sender number or ID).
 Without them the phone tab is hidden. Check that your provider can deliver SMS to Moroccan numbers and what it costs.
+
+**Support WhatsApp** (recommended): set `SUPPORT_WHATSAPP` (a Moroccan number such as `0612345678`) under `[vars]` in `wrangler.toml` or in the Worker's variables. It adds a "Support WhatsApp" link in the footer and is what the "Forgot your password?" sheet offers when there is no SMS. Without it, that sheet says recovery is not available yet.
 
 **Never** set `DEV_MODE` on the live site: it returns the SMS code in the response (it exists only for local testing, in `.dev.vars`).
 
