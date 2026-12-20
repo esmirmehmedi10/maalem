@@ -2,9 +2,10 @@
   "name": "maalem",
   "version": "0.1.0",
   "private": true,
-  "description": "Maalem - marketplace to find tradespeople in Morocco (Cloudflare Pages + D1 + R2)",
+  "description": "Maalem - marketplace to find tradespeople in Morocco (Cloudflare Workers + D1)",
   "scripts": {
-    "dev": "wrangler pages dev ./public --port 8788",
+    "dev": "wrangler dev --port 8788",
+    "deploy": "wrangler deploy",
     "db:local": "wrangler d1 execute maalem-db --local --file=./schema.sql",
     "db:remote": "wrangler d1 execute maalem-db --remote --file=./schema.sql"
   },

@@ -5,7 +5,7 @@ Workers show their past work with photos, clients post requests and receive offe
 
 - Languages: French, Arabic (right-to-left), English
 - Sign-in: email + password, Google, phone number + SMS code
-- Hosting: Cloudflare Pages (site + API in `functions/`), Cloudflare D1 (database)
+- Hosting: one Cloudflare Worker (serves the site and the API), Cloudflare D1 (database)
 - No build step. No framework. Vanilla JS in `public/`.
 
 ## What's in the box
@@ -14,6 +14,7 @@ Workers show their past work with photos, clients post requests and receive offe
 | --- | --- |
 | `public/` | The website (HTML, CSS, JS, fonts) |
 | `public/js/i18n.js` | Every piece of text in FR / AR / EN, trade and city names |
+| `src/index.js` | Worker entry point: sends `/api/*` to the API, everything else to `public/` |
 | `functions/api/[[path]].js` | The whole API (auth, workers, requests, offers, reviews, photos) |
 | `functions/_lib/constants.js` | The list of trades and cities |
 | `schema.sql` | Database tables |
@@ -21,21 +22,21 @@ Workers show their past work with photos, clients post requests and receive offe
 
 ## Deploy from your phone
 
-1. **GitHub**: create an empty repository named `maalem` and push this folder to it.
-2. **Cloudflare**: Workers & Pages → Create → Pages → Connect to Git → pick `maalem`.
-   - Framework preset: None
+1. **GitHub**: push this folder to a repository named `maalem`.
+2. **Cloudflare**: Workers & Pages → Create application → import the `maalem` repository.
+   - Project name: `maalem` (must match `name` in `wrangler.toml`)
    - Build command: leave empty
-   - Build output directory: `public`
-3. Deploy. The database is already declared in `wrangler.toml` (`maalem-db`), so the site finds it by itself.
+   - Deploy command: `npx wrangler deploy` (the default)
+3. Tap Deploy. The database is declared in `wrangler.toml` (`maalem-db`), so the site finds it by itself.
    If you ever create a new database, run `schema.sql` on it (D1 → your database → Console) and put its id in `wrangler.toml`.
 
-That is enough to have a working site with email sign-in.
+Every push to `main` redeploys the site. When it finishes, open the `*.workers.dev` link and create an account.
 
 ## Turn on the other sign-in methods
 
 **Google**: in Google Cloud Console create an OAuth "Web client ID", add your site address under authorized JavaScript origins, then uncomment `[vars]` in `wrangler.toml` and paste the client ID.
 
-**Phone + SMS**: needs an SMS provider. The code uses Twilio. In the Pages project add three secrets under Settings → Variables and Secrets:
+**Phone + SMS**: needs an SMS provider. The code uses Twilio. In the Worker add three secrets under Settings → Variables and Secrets:
 `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` (your Twilio sender number or ID).
 Without them the phone tab is hidden. Check that your provider can deliver SMS to Moroccan numbers and what it costs.
 
