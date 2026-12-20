@@ -681,11 +681,14 @@ function accountPanel(signup) {
   function draw() {
     const tabs = [['email', t('tab_email')]];
     if (S.config.phone) tabs.push(['phone', t('tab_phone')]);
-    holder.replaceChildren(
-      tabs.length > 1 ? h('div', { class: 'seg', role: 'group' }, tabs.map(([k, label]) => h('button', {
+    const nodes = [];
+    if (tabs.length > 1) {
+      nodes.push(h('div', { class: 'seg', role: 'group' }, tabs.map(([k, label]) => h('button', {
         type: 'button', 'aria-pressed': String(tab === k), onclick: () => { tab = k; draw(); },
-      }, label))) : null,
-      tab === 'email' ? emailForm() : phoneForm());
+      }, label))));
+    }
+    nodes.push(tab === 'email' ? emailForm() : phoneForm());
+    holder.replaceChildren(...nodes);
   }
   draw();
 
