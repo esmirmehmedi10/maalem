@@ -1,0 +1,19 @@
+name = "maalem"
+compatibility_date = "2024-11-01"
+pages_build_output_dir = "./public"
+
+# D1 database (users, profiles, jobs, offers, reviews)
+[[d1_databases]]
+binding = "DB"
+database_name = "maalem-db"
+database_id = "67c7c591-67e5-4946-8a03-f4d060c39c13"
+
+# Optional: store photos in R2 instead of D1.
+# Enable R2 in the Cloudflare dashboard, create a bucket named maalem-uploads, then uncomment:
+# [[r2_buckets]]
+# binding = "BUCKET"
+# bucket_name = "maalem-uploads"
+
+# Optional: Google sign-in. Paste your OAuth "Web client ID" (it is public, not a secret).
+# [vars]
+# GOOGLE_CLIENT_ID = "1234567890-abc.apps.googleusercontent.com"

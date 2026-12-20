@@ -1,0 +1,178 @@
+// Run with the dev server up:  node tests/api.test.mjs [baseUrl]
+import { readFileSync } from 'node:fs';
+
+const BASE = process.argv[2] || 'http://localhost:8788';
+let failures = 0;
+const check = (name, ok, extra = '') => {
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : '  ' + extra}`);
+  if (!ok) failures++;
+};
+
+class Client {
+  constructor() { this.cookie = ''; }
+  async req(method, path, body, headers = {}) {
+    const isJson = body !== undefined && !(body instanceof Uint8Array);
+    const res = await fetch(BASE + '/api' + path, {
+      method,
+      headers: {
+        'X-Requested-With': 'maalem',
+        ...(isJson ? { 'Content-Type': 'application/json' } : {}),
+        ...(this.cookie ? { cookie: this.cookie } : {}),
+        ...headers,
+      },
+      body: body === undefined ? undefined : isJson ? JSON.stringify(body) : body,
+    });
+    const set = res.headers.get('set-cookie');
+    if (set) this.cookie = set.split(';')[0];
+    let data = null;
+    try { data = await res.json(); } catch { /* not json */ }
+    return { status: res.status, data, res };
+  }
+}
+
+const suffix = Date.now().toString(36);
+const alice = new Client(); // worker
+const bob = new Client();   // client
+const anon = new Client();
+
+let r = await anon.req('GET', '/me');
+check('anonymous /me', r.status === 200 && r.data.user === null);
+
+r = await anon.req('POST', '/auth/register', { name: 'X', email: 'bad', password: 'short' });
+check('register rejects bad input', r.status === 400, JSON.stringify(r.data));
+
+r = await alice.req('POST', '/auth/register', { name: 'Hassan Plombier', email: `hassan${suffix}@test.ma`, password: 'correct horse 1' });
+check('register worker', r.status === 200 && alice.cookie.startsWith('mid='), JSON.stringify(r.data));
+r = await alice.req('POST', '/auth/register', { name: 'Dup', email: `hassan${suffix}@test.ma`, password: 'correct horse 1' });
+check('duplicate email rejected', r.status === 409);
+
+r = await bob.req('POST', '/auth/register', { name: 'Salma', email: `salma${suffix}@test.ma`, password: 'another pass 22' });
+check('register client', r.status === 200);
+
+r = await anon.req('POST', '/auth/login', { email: `hassan${suffix}@test.ma`, password: 'wrong password' });
+check('wrong password -> 401', r.status === 401 && r.data.error === 'bad_credentials');
+const again = new Client();
+r = await again.req('POST', '/auth/login', { email: `hassan${suffix}@test.ma`, password: 'correct horse 1' });
+check('login works', r.status === 200 && again.cookie.startsWith('mid='));
+
+// CSRF
+const csrf = await fetch(BASE + '/api/auth/logout', { method: 'POST', headers: { cookie: alice.cookie } });
+check('POST without X-Requested-With blocked', csrf.status === 403);
+const crossOrigin = await fetch(BASE + '/api/auth/logout', { method: 'POST', headers: { cookie: alice.cookie, 'X-Requested-With': 'maalem', origin: 'https://evil.example' } });
+check('POST from foreign Origin blocked', crossOrigin.status === 403);
+
+// profile
+r = await alice.req('PUT', '/profile', { trade: 'plumber', city: 'casablanca', bio: 'Plombier depuis 10 ans', years: 10, whatsapp: '0612345678' });
+check('create profile', r.status === 200 && r.data.profile?.whatsapp === '+212612345678', JSON.stringify(r.data));
+r = await alice.req('PUT', '/profile', { trade: 'hacker', city: 'casablanca', whatsapp: '0612345678' });
+check('unknown trade rejected', r.status === 400);
+
+// upload
+const jpg = readFileSync('/tmp/test.jpg');
+r = await alice.req('PUT', '/upload', new Uint8Array(jpg), { 'Content-Type': 'image/jpeg' });
+check('upload jpeg', r.status === 200 && /^u\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.jpg$/.test(r.data?.key || ''), JSON.stringify(r.data));
+const key = r.data?.key;
+r = await alice.req('PUT', '/upload', new Uint8Array(Buffer.from('<svg onload=alert(1)>'.repeat(30))), { 'Content-Type': 'image/jpeg' });
+check('non-jpeg bytes rejected', r.status === 400);
+r = await anon.req('PUT', '/upload', new Uint8Array(jpg), { 'Content-Type': 'image/jpeg' });
+check('upload requires sign-in', r.status === 401);
+const img = await fetch(`${BASE}/api/img/${key}`);
+check('image is served', img.status === 200 && img.headers.get('content-type') === 'image/jpeg' && (await img.arrayBuffer()).byteLength === jpg.length);
+const img404 = await fetch(`${BASE}/api/img/u/not-a-key.jpg`);
+check('bad image key -> 404', img404.status === 404);
+
+r = await alice.req('POST', '/portfolio', { image_key: key, caption: 'Salle de bain' });
+check('add portfolio photo', r.status === 200, JSON.stringify(r.data));
+r = await bob.req('POST', '/portfolio', { image_key: key });
+check('client without profile cannot add portfolio', r.status === 403);
+r = await bob.req('POST', '/jobs', { trade: 'plumber', city: 'rabat', title: 'Steal image', image_key: key });
+check('cannot attach someone else\'s image', r.status === 400);
+
+// workers list / detail
+r = await anon.req('GET', '/workers?trade=plumber&city=casablanca');
+check('list workers filtered', r.status === 200 && r.data.items.some((w) => w.cover === key), JSON.stringify(r.data).slice(0, 300));
+r = await anon.req('GET', '/workers?trade=painter');
+check('filter excludes others', r.status === 200 && r.data.items.every((w) => w.trade === 'painter'));
+const wid = (await alice.req('GET', '/me')).data.user.id;
+r = await anon.req('GET', `/workers/${wid}`);
+check('worker detail hides whatsapp when signed out', r.status === 200 && r.data.worker.whatsapp === null);
+r = await bob.req('GET', `/workers/${wid}`);
+check('worker detail shows whatsapp when signed in', r.data.worker.whatsapp === '+212612345678');
+
+// reviews
+r = await bob.req('POST', `/workers/${wid}/reviews`, { rating: 5, comment: 'Très bien' });
+check('review posted', r.status === 200);
+r = await bob.req('POST', `/workers/${wid}/reviews`, { rating: 4, comment: 'Mis à jour' });
+r = await bob.req('GET', `/workers/${wid}`);
+check('review updated, not duplicated', r.data.reviews.length === 1 && r.data.worker.rating === 4 && r.data.worker.review_count === 1);
+r = await alice.req('POST', `/workers/${wid}/reviews`, { rating: 5 });
+check('cannot review yourself', r.status === 403);
+r = await bob.req('POST', `/workers/${wid}/reviews`, { rating: 9 });
+check('rating out of range rejected', r.status === 400);
+
+// jobs and offers
+r = await bob.req('POST', '/jobs', { trade: 'plumber', city: 'casablanca', title: 'Fuite sous évier', description: 'Urgent svp', budget: 300, urgent: true });
+check('post job', r.status === 200 && r.data.id, JSON.stringify(r.data));
+const jid = r.data.id;
+r = await anon.req('POST', '/jobs', { trade: 'plumber', city: 'casablanca', title: 'Fuite sous évier' });
+check('post job requires sign-in', r.status === 401);
+r = await anon.req('GET', '/jobs?trade=plumber');
+check('list jobs', r.status === 200 && r.data.items.some((j) => j.id === jid && j.urgent === 1));
+r = await bob.req('POST', `/jobs/${jid}/offers`, { price: 100 });
+check('owner cannot offer on own job', r.status === 403);
+r = await alice.req('POST', `/jobs/${jid}/offers`, { price: 250, message: 'Je viens aujourd\'hui' });
+check('worker sends offer', r.status === 200, JSON.stringify(r.data));
+r = await alice.req('POST', `/jobs/${jid}/offers`, { price: 220, message: 'Prix final' });
+r = await alice.req('GET', `/jobs/${jid}`);
+check('worker sees only own offer', r.data.myOffer?.price === 220 && r.data.offers.length === 0 && r.data.job.offers_count === 1);
+r = await bob.req('GET', `/jobs/${jid}`);
+check('owner sees offers with contact', r.data.isOwner && r.data.offers.length === 1 && r.data.offers[0].whatsapp === '+212612345678' && r.data.offers[0].price === 220, JSON.stringify(r.data));
+r = await anon.req('GET', `/jobs/${jid}`);
+check('anonymous sees no offers or contacts', r.data.offers.length === 0 && !JSON.stringify(r.data).includes('+2126'));
+r = await alice.req('POST', `/jobs/${jid}/close`);
+check('non-owner cannot close', r.status === 404);
+r = await bob.req('POST', `/jobs/${jid}/close`);
+check('owner closes job', r.status === 200);
+r = await alice.req('POST', `/jobs/${jid}/offers`, { price: 100 });
+check('no offers on closed job', r.status === 409);
+r = await anon.req('GET', '/jobs');
+check('closed job leaves the open list', !r.data.items.some((j) => j.id === jid));
+r = await bob.req('GET', '/my/jobs');
+check('my jobs lists closed job', r.data.items.some((j) => j.id === jid && j.status === 'closed'));
+r = await alice.req('GET', '/my/offers');
+check('my offers', r.data.items.length === 1);
+
+// report + delete
+r = await bob.req('POST', '/report', { type: 'worker', id: wid, reason: 'Faux profil' });
+check('report', r.status === 200);
+r = await alice.req('GET', '/me');
+const pid = r.data.portfolio[0].id;
+r = await bob.req('DELETE', `/portfolio/${pid}`);
+check('others cannot delete my photo', r.status === 404);
+r = await alice.req('DELETE', `/portfolio/${pid}`);
+check('owner deletes photo', r.status === 200);
+const gone = await fetch(`${BASE}/api/img/${key}`);
+check('deleted photo is gone from storage', gone.status === 404);
+
+// phone OTP (needs DEV_MODE=1)
+const phone = '06' + String(Math.floor(Math.random() * 1e8)).padStart(8, '0');
+const carol = new Client();
+r = await carol.req('POST', '/auth/phone/start', { phone });
+check('otp start (dev mode)', r.status === 200 && /^\d{6}$/.test(r.data.dev_code || ''), JSON.stringify(r.data));
+const code = r.data.dev_code;
+r = await carol.req('POST', '/auth/phone/verify', { phone, code: code === '000000' ? '111111' : '000000' });
+check('wrong otp rejected', r.status === 400 && r.data.error === 'otp_invalid');
+r = await carol.req('POST', '/auth/phone/verify', { phone, code });
+check('new phone user asked for name first', r.status === 200 && r.data.needs_name === true && !carol.cookie, JSON.stringify(r.data));
+r = await carol.req('POST', '/auth/phone/verify', { phone, code, name: 'Carol' });
+check('phone sign-up completes', r.status === 200 && carol.cookie.startsWith('mid='), JSON.stringify(r.data));
+r = await carol.req('POST', '/auth/phone/verify', { phone, code, name: 'Carol' });
+check('otp is single use', r.status === 400);
+
+// logout
+r = await bob.req('POST', '/auth/logout');
+const after = await bob.req('GET', '/me');
+check('logout ends the session', r.status === 200 && after.data.user === null || bob.cookie === 'mid=');
+
+console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed');
+process.exit(failures ? 1 : 0);
