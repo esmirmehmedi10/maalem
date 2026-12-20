@@ -601,7 +601,7 @@ function jobCard(j, showStatus = false) {
   return h('a', { class: 'jcard', href: `#/j/${j.id}` },
     h('div', { class: 'row' },
       j.urgent ? h('span', { class: 'tag urgent' }, t('urgent')) : null,
-      showStatus ? h('span', { class: 'tag ' + (j.status === 'open' ? 'open' : 'closed') }, j.status === 'open' ? t('job_open') : t('job_closed')) : null,
+      showStatus ? h('span', { class: 'tag ' + (j.status === 'open' ? 'open' : 'closed') }, t(j.status === 'open' ? 'job_open' : j.status === 'removed' ? 'job_removed' : 'job_closed')) : null,
       h('span', {}, ago(j.created_at))),
     h('h3', { dir: 'auto' }, j.title),
     h('div', { class: 'row' },
@@ -1257,8 +1257,16 @@ async function meView() {
     return page({ nav: 'me', head: pageHead(t('hello', { name: user.name }), null), body: errorBox(e, go) });
   }
 
+  const until = S.me.pro?.until || 0;
+  const nowS = Date.now() / 1000;
+  const proNote = !profile || !until ? null
+    : S.me.pro.active && until - nowS < 7 * 86400
+      ? h('div', { class: 'form-note stack', style: 'gap:10px;margin-bottom:8px' }, h('strong', {}, t('pro_ending', { d: fmtDate(until) })), h('a', { class: 'btn primary small', href: '#/pro', style: 'justify-self:start' }, t('renew')))
+      : !S.me.pro.active && nowS - until < 30 * 86400
+        ? h('div', { class: 'form-note stack', style: 'gap:10px;margin-bottom:8px' }, h('strong', {}, t('pro_ended', { d: fmtDate(until) })), h('a', { class: 'btn primary small', href: '#/pro', style: 'justify-self:start' }, t('renew')))
+        : null;
   const workerBlock = profile
-    ? h('div', {},
+    ? h('div', {}, proNote,
       h('a', { class: 'link-row', href: `#/w/${user.id}` }, h('div', {}, h('div', { class: 't' }, t('view_page')), h('div', { class: 's' }, `${tr('trades', profile.trade)} · ${tr('cities', profile.city)}`)), h('span', { class: 'flip' }, icon('chevron'))),
       h('a', { class: 'link-row', href: '#/profile' }, h('div', { class: 't' }, t('edit_profile')), h('span', { class: 'flip' }, icon('chevron'))),
       h('a', { class: 'link-row', href: '#/pro' },
@@ -1504,62 +1512,181 @@ async function adminView() {
   if (requireSignin('/admin', 'me')) return null;
   if (!S.me.isAdmin) return notFoundView();
   S.title = t('admin_title');
-  let d;
-  try { d = await api('GET', '/admin/claims'); } catch (e) {
+  let d; let o;
+  try { [d, o] = await Promise.all([api('GET', '/admin/claims'), api('GET', '/admin/overview')]); } catch (e) {
     return page({ nav: 'me', head: pageHead(t('admin_title'), '/me'), body: errorBox(e, go) });
   }
-  const now = Date.now() / 1000;
+  const now = o.now;
+  const act = async (fn, okMsg) => { try { await fn(); if (okMsg) toast(okMsg); go(); } catch (e) { toast(errMsg(e)); } };
+  const ask = async (title, body, okLabel, fn) => { if (await confirmSheet(title, body, okLabel)) await act(fn, t('done')); };
+  const waTo = (number, text) => `https://wa.me/${String(number).replace(/\D/g, '')}?text=${encodeURIComponent(text)}`;
   const activate = async (code, plan) => {
     const ok = await confirmSheet(t('admin_confirm_t'), t('admin_confirm_b', { a: money(d.prices[plan]), c: code }), t('admin_confirm_ok'));
     if (!ok) return;
     try { const r = await api('POST', '/admin/activate', { code, plan }); toast(t('pro_started', { d: fmtDate(r.until) })); go(); } catch (e) { toast(errMsg(e)); }
   };
   const planLabel = (plan) => `${t(plan === 'year' ? 'plan_year' : 'plan_month')} · ${money(d.prices[plan])}`;
-  const workerBox = (w, top, extra, wanted) => h('div', { class: 'card stack', style: 'gap:8px' },
-    top,
-    h('div', { class: 'pay-line' }, h('strong', { dir: 'auto' }, w.name), h('b', { class: 'mono', dir: 'ltr' }, w.code)),
-    h('div', { class: 'row' }, h('span', {}, `${tr('trades', w.trade)} · ${tr('cities', w.city)}`), h('span', { dir: 'ltr' }, w.whatsapp)),
-    h('div', { class: 'row' }, w.pro_until > now ? h('span', { class: 'tag pro' }, t('pro_until', { d: fmtDate(w.pro_until) })) : h('span', { class: 'tag closed' }, t('admin_free'))),
-    wanted ? h('strong', {}, t('admin_wants', { p: planLabel(wanted) })) : null,
-    w.bonus ? h('p', { class: 'pp-bonus' }, icon('spark'), t('admin_bonus')) : null,
-    h('div', { class: 'actions', style: 'margin-top:4px' },
-      ['month', 'year'].map((plan) => h('button', { class: plan === (wanted || 'month') ? 'btn primary small' : 'btn ghost small', type: 'button', onclick: () => activate(w.code, plan) }, t(plan === 'year' ? 'admin_act_year' : 'admin_act_month'))),
-      extra));
+  const proTag = (u) => (u.pro_until > now ? h('span', { class: 'tag pro' }, t('pro_until', { d: fmtDate(u.pro_until) })) : h('span', { class: 'tag closed' }, t('admin_free')));
 
+  // Buttons any account card can carry.
+  const suspendBtn = (u) => (u.id === S.me.user.id ? null : u.suspended
+    ? h('button', { class: 'btn ghost small', type: 'button', onclick: () => act(() => api('POST', `/admin/users/${u.id}/unsuspend`), t('done')) }, t('admin_unsuspend'))
+    : h('button', { class: 'btn danger small', type: 'button', onclick: () => ask(t('admin_suspend_t'), t('admin_suspend_b', { n: u.name }), t('admin_suspend'), () => api('POST', `/admin/users/${u.id}/suspend`, {})) }, t('admin_suspend')));
+  const verifyBtn = (u) => (u.verified
+    ? h('button', { class: 'btn ghost small', type: 'button', onclick: () => act(() => api('POST', `/admin/users/${u.id}/verify`, { verified: false }), t('done')) }, t('admin_unverify'))
+    : h('button', { class: 'btn ghost small', type: 'button', onclick: () => ask(t('admin_verify_t'), t('admin_verify_b'), t('admin_verify'), () => api('POST', `/admin/users/${u.id}/verify`, { verified: true })) }, t('admin_verify')));
+
+  const resetBox = (u) => {
+    const out = h('div', { 'aria-live': 'polite' });
+    const btn = h('button', { class: 'btn ghost small', type: 'button', onclick: async () => {
+      try {
+        const r = await busy(btn, () => api('POST', `/admin/users/${u.id}/reset-link`));
+        const contact = u.whatsapp || u.phone;
+        out.replaceChildren(h('div', { class: 'form-note stack', style: 'gap:8px' },
+          h('p', {}, t('admin_reset_made')),
+          h('div', { class: 'pay-code' }, h('span', { class: 'mono small-mono', dir: 'ltr' }, r.url),
+            h('button', { class: 'icon-btn', type: 'button', 'aria-label': t('copy'), title: t('copy'), onclick: async () => {
+              try { await navigator.clipboard.writeText(r.url); toast(t('copied')); } catch { /* select by hand */ }
+            } }, icon('copy'))),
+          contact ? h('a', { class: 'btn wa small', href: waTo(contact, t('wa_reset', { n: u.name, u: r.url })), target: '_blank', rel: 'noopener noreferrer', style: 'justify-self:start' }, icon('wa'), t('admin_reset_send')) : null));
+      } catch (e) { toast(errMsg(e)); }
+    } }, t('admin_reset'));
+    return [btn, out];
+  };
+
+  const accountCard = (u, { top = null, wanted = null, extra = null } = {}) => {
+    const [resetBtn, resetOut] = resetBox(u);
+    return h('div', { class: 'card stack', style: 'gap:8px' },
+      top,
+      h('div', { class: 'pay-line' }, h('strong', { dir: 'auto' }, u.name), u.code ? h('b', { class: 'mono', dir: 'ltr' }, u.code) : null),
+      h('div', { class: 'row' },
+        h('span', {}, u.is_worker ? `${t('admin_worker')} · ${tr('trades', u.trade)} · ${tr('cities', u.city)}` : t('admin_client')),
+        h('span', { dir: 'ltr' }, u.whatsapp || u.phone || u.email || '')),
+      h('div', { class: 'row' },
+        u.is_worker ? proTag(u) : null,
+        u.verified ? h('span', { class: 'tag open' }, t('verified')) : null,
+        u.suspended ? h('span', { class: 'tag urgent' }, t('admin_suspended')) : null,
+        u.created_at ? h('span', {}, t('admin_joined', { a: ago(u.created_at) })) : null),
+      wanted ? h('strong', {}, t('admin_wants', { p: planLabel(wanted) })) : null,
+      u.bonus ? h('p', { class: 'pp-bonus' }, icon('spark'), t('admin_bonus')) : null,
+      u.is_worker && u.code ? h('div', { class: 'actions' },
+        ['month', 'year'].map((plan) => h('button', { class: plan === (wanted || 'month') ? 'btn primary small' : 'btn ghost small', type: 'button', onclick: () => activate(u.code, plan) }, t(plan === 'year' ? 'admin_act_year' : 'admin_act_month'))),
+        extra) : extra ? h('div', { class: 'actions' }, extra) : null,
+      wanted ? null : h('div', { class: 'actions' }, u.is_worker ? verifyBtn(u) : null, resetBtn, suspendBtn(u)),
+      wanted ? null : resetOut);
+  };
+
+  // 1. Summary
+  const tile = (label, value, href) => h(href ? 'a' : 'div', { class: 'stat', href }, h('b', {}, value), h('span', {}, label));
+  const stats = h('div', { class: 'stats' },
+    tile(t('admin_stat_pro'), fmt(o.stats.pro)),
+    tile(t('admin_stat_month'), money(o.stats.month)),
+    tile(t('admin_stat_pending'), fmt(o.stats.pending), '#admin-claims'),
+    tile(t('admin_stat_reports'), fmt(o.stats.reports), '#admin-reports'));
+
+  // 2. Payments to check
   const claims = d.claims.length
-    ? h('div', { class: 'list' }, d.claims.map((k) => workerBox(k,
-      h('div', { class: 'row' }, h('span', { class: 'with-icon' }, icon(k.method === 'bank' ? 'bank' : 'cash'), t(k.method === 'bank' ? 'pay_bank' : 'pay_cash')), h('span', {}, ago(k.created_at))),
-      h('button', { class: 'btn text', type: 'button', onclick: async () => {
-        try { await api('POST', `/admin/claims/${k.id}/reject`); go(); } catch (e) { toast(errMsg(e)); }
-      } }, t('admin_reject')), k.plan)))
+    ? h('div', { class: 'list' }, d.claims.map((k) => accountCard({ ...k, is_worker: 1 }, {
+      top: h('div', { class: 'row' }, h('span', { class: 'with-icon' }, icon(k.method === 'bank' ? 'bank' : 'cash'), t(k.method === 'bank' ? 'pay_bank' : 'pay_cash')), h('span', {}, ago(k.created_at))),
+      wanted: k.plan,
+      extra: h('button', { class: 'btn text', type: 'button', onclick: () => act(() => api('POST', `/admin/claims/${k.id}/reject`)) }, t('admin_reject')),
+    })))
     : h('div', { class: 'empty plain' }, h('p', {}, t('admin_none')));
 
-  const codeIn = h('input', { type: 'text', name: 'code', placeholder: 'MLM-XXXXX', autocomplete: 'off', dir: 'ltr', style: 'text-transform:uppercase' });
+  // 3. Reports
+  // Several reports on the same page or request make one card.
+  const groups = [];
+  for (const r of o.reports) {
+    const g = groups.find((x) => x.target_type === r.target_type && x.target_id === r.target_id);
+    if (g) g.all.push(r); else groups.push({ ...r, all: [r] });
+  }
+  const dismiss = (r) => h('button', { class: 'btn text', type: 'button', onclick: () => act(() => Promise.all(r.all.map((x) => api('POST', `/admin/reports/${x.id}/dismiss`))), t('done')) }, t('admin_dismiss'));
+  const reportCard = (r) => {
+    const head = [
+      h('div', { class: 'row' }, h('span', { class: 'tag closed' }, t(r.target_type === 'worker' ? 'admin_report_worker' : 'admin_report_job')),
+        r.all.length > 1 ? h('span', { class: 'tag urgent' }, tp('admin_reports_n', r.all.length)) : null,
+        h('span', {}, ago(r.all[r.all.length - 1].created_at))),
+      h('ul', { class: 'reasons' }, r.all.slice(-5).map((x) => h('li', {}, h('strong', { dir: 'auto' }, '« ', x.reason, ' »'), x.by ? h('span', { class: 'hint' }, ' · ', x.by) : null))),
+    ];
+    if (!r.target) return h('div', { class: 'card stack', style: 'gap:8px' }, head, h('p', { class: 'hint' }, t('admin_target_gone')), h('div', { class: 'actions' }, dismiss(r)));
+    if (r.target_type === 'job') {
+      const j = r.target;
+      return h('div', { class: 'card stack', style: 'gap:8px' }, head,
+        h('div', { class: 'quote' }, h('strong', { dir: 'auto' }, j.title), j.description ? h('p', { dir: 'auto' }, j.description) : null, h('p', { class: 'hint' }, j.owner_name)),
+        j.image_key ? h('img', { class: 'thumb', src: imgUrl(j.image_key), alt: '', loading: 'lazy' }) : null,
+        h('div', { class: 'actions' },
+          j.status !== 'removed' ? h('button', { class: 'btn danger small', type: 'button', onclick: () => ask(t('admin_remove_t'), t('admin_remove_b'), t('admin_remove_job'), () => api('POST', `/admin/jobs/${j.id}/remove`)) }, t('admin_remove_job')) : null,
+          h('button', { class: 'btn ghost small', type: 'button', onclick: () => ask(t('admin_suspend_t'), t('admin_suspend_b', { n: j.owner_name }), t('admin_suspend'), () => api('POST', `/admin/users/${j.user_id}/suspend`, {})) }, t('admin_suspend')),
+          h('a', { class: 'btn text', href: `#/j/${j.id}` }, t('admin_open_job')),
+          dismiss(r)));
+    }
+    const u = r.target;
+    const photos = r.photos.length ? h('div', { class: 'grid3' }, r.photos.map((ph) => h('div', { class: 'admin-photo' },
+      h('img', { src: imgUrl(ph.image_key), alt: ph.caption || '', loading: 'lazy' }),
+      h('button', { class: 'btn danger small', type: 'button', onclick: () => ask(t('admin_photo_del_t'), t('admin_photo_del_b'), t('admin_photo_del'), () => api('DELETE', `/admin/portfolio/${ph.id}`)) }, t('admin_photo_del'))))) : null;
+    return h('div', { class: 'card stack', style: 'gap:8px' }, head,
+      h('div', { class: 'pay-line' }, h('strong', { dir: 'auto' }, u.name), h('span', { dir: 'ltr' }, u.whatsapp || u.phone || u.email || '')),
+      photos,
+      h('div', { class: 'actions' }, suspendBtn(u), h('a', { class: 'btn text', href: `#/w/${u.id}` }, t('admin_open_page')), dismiss(r)));
+  };
+  const reports = groups.length ? h('div', { class: 'list' }, groups.map(reportCard)) : h('div', { class: 'empty plain' }, h('p', {}, t('admin_reports_none')));
+
+  // 4. Pro ending soon
+  const expiring = o.expiring.length
+    ? h('div', {}, o.expiring.map((u) => h('div', { class: 'link-row' },
+      h('div', {}, h('div', { class: 't', dir: 'auto' }, u.name),
+        h('div', { class: 's' }, `${u.code || ''} · ${t(u.pro_until > now ? 'admin_ends' : 'admin_ended', { d: fmtDate(u.pro_until) })}`)),
+      u.whatsapp ? h('a', { class: 'btn wa small', href: waTo(u.whatsapp, t('wa_remind', { n: u.name, d: fmtDate(u.pro_until), c: u.code || '' })), target: '_blank', rel: 'noopener noreferrer' }, icon('wa'), t('admin_remind')) : null)))
+    : h('div', { class: 'empty plain' }, h('p', {}, t('admin_expiring_none')));
+
+  // 5. Find any account
+  const qIn = h('input', { type: 'text', name: 'q', placeholder: 'MLM-XXXXX · 06… · @', autocomplete: 'off', dir: 'ltr' });
   const found = h('div', { 'aria-live': 'polite' });
   const findBtn = h('button', { class: 'btn primary', type: 'submit' }, t('admin_find'));
   const lookup = h('form', { class: 'card form', novalidate: true, onsubmit: async (e) => {
     e.preventDefault();
-    if (!validate(lookup, [[codeIn, need]])) return;
+    if (!validate(lookup, [[qIn, need]])) return;
     try {
-      const r = await busy(findBtn, () => api('GET', `/admin/lookup?code=${encodeURIComponent(codeIn.value.trim().toUpperCase())}`));
-      found.replaceChildren(workerBox(r.worker, null, null));
-    } catch (err) { setErr(codeIn, errMsg(err)); codeIn.focus(); }
-  } }, field(t('admin_lookup'), codeIn), findBtn);
+      const r = await busy(findBtn, () => api('GET', `/admin/lookup?q=${encodeURIComponent(qIn.value.trim())}`));
+      found.replaceChildren(accountCard(r.user));
+    } catch (err) { setErr(qIn, errMsg(err)); qIn.focus(); }
+  } }, field(t('admin_lookup'), qIn, { hint: t('admin_lookup_hint') }), findBtn);
 
+  // 6. Recent payments
   const recent = d.recent.length
     ? h('div', {}, d.recent.map((y) => h('div', { class: 'link-row' },
       h('div', {}, h('div', { class: 't', dir: 'auto' }, y.name || '—'), h('div', { class: 's' }, `${y.code} · ${t(y.plan === 'year' ? 'plan_year' : 'plan_month')} · ${ago(y.created_at)}`)),
       h('b', { class: 'price' }, money(y.amount)))))
     : h('div', { class: 'empty plain' }, h('p', {}, t('none_yet')));
 
+  const section = (id, title, count) => h('div', { class: 'section-head', id }, h('h2', {}, title), count != null ? h('span', { class: 'sub' }, fmt(count)) : null);
   return page({ nav: 'me', head: pageHead(t('admin_title'), '/me'), body: [
-    h('div', { class: 'section-head', style: 'margin-top:8px' }, h('h2', {}, t('admin_claims')), h('span', { class: 'sub' }, fmt(d.claims.length))),
-    claims,
-    h('div', { class: 'section-head' }, h('h2', {}, t('admin_lookup'))),
-    h('div', { class: 'narrow' }, lookup, h('div', { style: 'margin-top:12px' }, found)),
-    h('div', { class: 'section-head' }, h('h2', {}, t('admin_recent'))),
-    recent,
+    stats,
+    h('p', { class: 'hint', style: 'margin-top:8px' }, t('admin_stat_people', { w: fmt(o.stats.workers), u: fmt(o.stats.users) })),
+    section('admin-claims', t('admin_claims'), d.claims.length), claims,
+    section('admin-reports', t('admin_reports'), groups.length), reports,
+    section('admin-expiring', t('admin_expiring'), o.expiring.length), expiring,
+    section('admin-find', t('admin_lookup')), h('div', { class: 'narrow' }, lookup, h('div', { style: 'margin-top:12px' }, found)),
+    section('admin-recent', t('admin_recent')), recent,
   ] });
+}
+
+// Opened from a one-time link the admin sent on WhatsApp.
+async function resetView(token) {
+  S.title = t('reset_title');
+  const pw = h('input', { type: 'password', autocomplete: 'new-password', name: 'pw' });
+  const btn = h('button', { class: 'btn primary block', type: 'submit' }, t('reset_btn'));
+  const form = h('form', { class: 'card form', novalidate: true, onsubmit: async (e) => {
+    e.preventDefault();
+    if (!validate(form, [[pw, minLen(8, 'err_pw_short')]])) return;
+    try {
+      await busy(btn, () => api('POST', '/auth/reset', { token, password: pw.value }));
+      await loadMe();
+      toast(t('reset_done'));
+      location.hash = '/me';
+    } catch (err) { showApiErr(form, err, { reset_expired: pw }); }
+  } }, h('p', {}, t('reset_lead')), field(t('password'), pw, { hint: t('pw_hint') }), btn);
+  return page({ nav: 'me', head: pageHead(t('reset_title'), null), body: h('div', { class: 'narrow' }, form) });
 }
 
 /* ---------- information pages ---------- */
@@ -1613,6 +1740,7 @@ const ROUTES = [
   [/^\/pro$/, proView, true],
   [/^\/pro\/pay$/, payView, true],
   [/^\/admin$/, adminView],
+  [/^\/reset\/([\w-]+)$/, resetView],
   [/^\/about$/, aboutView],
   [/^\/privacy$/, () => textView('privacy_title', 'privacy_p')],
   [/^\/terms$/, () => textView('terms_title', 'terms_p')],

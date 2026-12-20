@@ -76,6 +76,10 @@ export function requireUser(c) {
 }
 
 export async function startSession(c, userId, body = { ok: true }) {
+  // A suspended account cannot sign in, whatever the method.
+  if (await c.env.DB.prepare('SELECT 1 FROM suspensions WHERE user_id = ?').bind(userId).first()) {
+    throw new HttpError(403, 'suspended');
+  }
   const token = toB64(crypto.getRandomValues(new Uint8Array(32)))
     .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   await c.env.DB.prepare('INSERT INTO sessions(token_hash, user_id, expires_at) VALUES(?,?,?)')

@@ -78,6 +78,18 @@ Until `PAY_NAME` is set, the payment page says payment details are coming soon.
 
 **Keeping people from going around the payment.** Phone numbers (also spaced out, with +212 or in Arabic digits), e-mails, links, `wa.me` and `@handles` are refused in names, page text, requests, offers, reviews and photo captions; contact only goes through Maalem's WhatsApp button. Answering requests needs Pro. The Terms say accounts that share contact details can be suspended without refund. Limits: a number written *inside a photo* is not detected (use *Signaler* and remove the account), and someone could get a second free month with a different phone number (it only comes with a real payment, so the loss is small).
 
+## Administration page
+
+Signed in with an account listed in `ADMINS`, open **Compte → Administration**:
+
+- **Summary**: active Pro, money confirmed this month, payments to check, open reports, and how many maalems and accounts there are.
+- **Payments to check**: confirm a payment (*Activer 1 mois* / *Activer 1 an*) or refuse it.
+- **Reports** ("Signaler"), grouped by page or request: suspend the account, remove the request, delete a photo (for example one showing a phone number), or dismiss.
+- **Pro ending**: maalems whose Pro ends within 7 days or ended in the last 7 days, with a button that opens WhatsApp with a reminder. The maalem also sees a notice on their own account page.
+- **Find an account** by payment code, phone number or e-mail, then: activate Pro, mark or unmark **Vérifié** (only after seeing their CIN and checking their number), make a **password reset link** (valid 24 hours, once; it signs out their other sessions), or suspend / restore the account.
+
+A suspended account is signed out, cannot sign in again, its page is hidden from search and its open requests are removed.
+
 ## Photos
 
 By default photos are stored in the D1 database (resized to under 900 KB in the browser), which needs no extra setup.

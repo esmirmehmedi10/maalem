@@ -74,6 +74,13 @@ const BILLING_SQL = [
   `CREATE TABLE IF NOT EXISTS pending_signups (
      ident TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT, phone TEXT, pw_hash TEXT NOT NULL, pw_salt TEXT NOT NULL,
      code_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0)`,
+  // Admin tools: suspended accounts, handled reports, one-time password reset links.
+  `CREATE TABLE IF NOT EXISTS suspensions (
+     user_id TEXT PRIMARY KEY, reason TEXT NOT NULL DEFAULT '', admin_id TEXT NOT NULL, created_at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS reports_handled (
+     report_id TEXT PRIMARY KEY, action TEXT NOT NULL, admin_id TEXT NOT NULL, handled_at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS pw_resets (
+     token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL)`,
 ];
 let billingReady = null;
 function ensureBilling(c) {
@@ -405,7 +412,7 @@ route('GET', '/workers', async (c) => {
   const trade = filterParam(c, 'trade', TRADES);
   const city = filterParam(c, 'city', CITIES);
   const q = (c.url.searchParams.get('q') || '').trim().slice(0, 40);
-  const where = [];
+  const where = ['p.user_id NOT IN (SELECT user_id FROM suspensions)'];
   const args = [];
   if (trade) { where.push('p.trade = ?'); args.push(trade); }
   if (city) { where.push('p.city = ?'); args.push(city); }
@@ -430,7 +437,7 @@ route('GET', '/workers/:id', async (c) => {
   const w = await first(c,
     `SELECT p.user_id AS id, u.name, p.trade, p.city, p.bio, p.years, p.verified, p.avatar_key,
             ${c.user ? 'p.whatsapp' : 'NULL'} AS whatsapp, ${RATING} AS rating, ${RCOUNT} AS review_count
-       FROM profiles p JOIN users u ON u.id = p.user_id WHERE p.user_id = ?`, id);
+       FROM profiles p JOIN users u ON u.id = p.user_id WHERE p.user_id = ? AND p.user_id NOT IN (SELECT user_id FROM suspensions)`, id);
   if (!w) throw new HttpError(404, 'not_found');
   w.pro = await isPro(c, id);
   // A lapsed Pro keeps their photos stored, but the public page shows the free number.
@@ -468,7 +475,7 @@ const JOB_COLS = `j.id, j.trade, j.city, j.title, j.budget, j.urgent, j.status, 
 route('GET', '/jobs', async (c) => {
   const trade = filterParam(c, 'trade', TRADES);
   const city = filterParam(c, 'city', CITIES);
-  const where = [`j.status = 'open'`];
+  const where = [`j.status = 'open'`, 'j.user_id NOT IN (SELECT user_id FROM suspensions)'];
   const args = [];
   if (trade) { where.push('j.trade = ?'); args.push(trade); }
   if (city) { where.push('j.city = ?'); args.push(city); }
@@ -506,7 +513,7 @@ route('GET', '/jobs/:id', async (c) => {
   const job = await first(c,
     `SELECT ${JOB_COLS}, j.description, j.user_id AS owner_id, u.name AS owner_name
        FROM jobs j JOIN users u ON u.id = j.user_id WHERE j.id = ?`, id);
-  if (!job) throw new HttpError(404, 'not_found');
+  if (!job || job.status === 'removed') throw new HttpError(404, 'not_found');
   const isOwner = c.user?.id === job.owner_id;
   let offers = [];
   let myOffer = null;
@@ -516,7 +523,7 @@ route('GET', '/jobs/:id', async (c) => {
               p.verified, p.avatar_key, p.whatsapp,
               (SELECT ROUND(AVG(rating), 1) FROM reviews r WHERE r.worker_id = o.user_id) AS rating
          FROM offers o JOIN users u ON u.id = o.user_id JOIN profiles p ON p.user_id = o.user_id
-        WHERE o.job_id = ? ORDER BY o.price ASC, o.created_at ASC`, id);
+        WHERE o.job_id = ? AND o.user_id NOT IN (SELECT user_id FROM suspensions) ORDER BY o.price ASC, o.created_at ASC`, id);
   } else if (c.user) {
     myOffer = await first(c, 'SELECT id, price, message FROM offers WHERE job_id = ? AND user_id = ?', id, c.user.id);
   }
@@ -640,12 +647,18 @@ route('GET', '/admin/claims', async (c) => {
 
 route('GET', '/admin/lookup', async (c) => {
   requireAdmin(c);
-  const code = (c.url.searchParams.get('code') || '').trim().toUpperCase();
-  if (!/^MLM-[A-Z0-9]{5}$/.test(code)) throw new HttpError(400, 'invalid_input');
-  const w = await first(c, `${ADMIN_WORKER} WHERE s.pay_code = ?`, code);
-  if (!w) throw new HttpError(404, 'not_found');
-  w.bonus = await bonusAvailable(c, w.id, [w.whatsapp, w.phone]);
-  return { worker: w };
+  const q = (c.url.searchParams.get('q') || c.url.searchParams.get('code') || '').trim();
+  let u = null;
+  if (/^MLM-[A-Z0-9]{5}$/i.test(q)) u = await first(c, `${ADMIN_USER} WHERE s.pay_code = ?`, q.toUpperCase());
+  else if (q.includes('@')) u = await first(c, `${ADMIN_USER} WHERE u.email = ?`, normEmail(q));
+  else {
+    let phone;
+    try { phone = normPhone(q); } catch { throw new HttpError(400, 'invalid_input'); }
+    u = await first(c, `${ADMIN_USER} WHERE u.phone = ? OR p.whatsapp = ? LIMIT 1`, phone, phone);
+  }
+  if (!u) throw new HttpError(404, 'not_found');
+  if (u.is_worker) u.bonus = await bonusAvailable(c, u.id, [u.whatsapp, u.phone]);
+  return { user: u, worker: u };
 });
 
 route('POST', '/admin/activate', async (c) => {
@@ -679,6 +692,154 @@ route('POST', '/admin/claims/:id/reject', async (c) => {
   const r = await run(c, `UPDATE payment_claims SET status = 'rejected', handled_at = ? WHERE id = ? AND status = 'pending'`, nowSec(), c.params[0]);
   if (!r.meta.changes) throw new HttpError(404, 'not_found');
   return { ok: true };
+});
+
+/* ---------- admin: overview, reports, accounts ---------- */
+
+// Start of the current month in Morocco (UTC+1 most of the year; an hour off during Ramadan does not matter here).
+function monthStart() {
+  const d = new Date(Date.now() + 3600 * 1000);
+  return Math.floor(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) / 1000) - 3600;
+}
+
+const ADMIN_USER = `SELECT u.id, u.name, u.phone, u.email, u.created_at, p.whatsapp, p.trade, p.city, p.verified,
+    CASE WHEN p.user_id IS NULL THEN 0 ELSE 1 END AS is_worker, s.pay_code AS code, COALESCE(s.pro_until, 0) AS pro_until,
+    CASE WHEN x.user_id IS NULL THEN 0 ELSE 1 END AS suspended
+  FROM users u LEFT JOIN profiles p ON p.user_id = u.id LEFT JOIN subscriptions s ON s.user_id = u.id
+  LEFT JOIN suspensions x ON x.user_id = u.id`;
+
+const OPEN_REPORTS = `SELECT r.* FROM reports r WHERE r.id NOT IN (SELECT report_id FROM reports_handled)`;
+
+async function closeReports(c, action, where, ...args) {
+  const rows = await all(c, `${OPEN_REPORTS} AND ${where}`, ...args);
+  if (!rows.length) return;
+  await c.env.DB.batch(rows.map((r) => c.env.DB.prepare(
+    'INSERT OR IGNORE INTO reports_handled(report_id, action, admin_id, handled_at) VALUES(?,?,?,?)').bind(r.id, action, c.user.id, nowSec())));
+}
+
+route('GET', '/admin/overview', async (c) => {
+  requireAdmin(c);
+  const t = nowSec();
+  const [pro, money, pending, reportsOpen, workers, users] = await Promise.all([
+    first(c, 'SELECT COUNT(*) AS n FROM subscriptions WHERE pro_until > ?', t),
+    first(c, 'SELECT COALESCE(SUM(amount), 0) AS n, COUNT(*) AS k FROM payments WHERE created_at >= ?', monthStart()),
+    first(c, `SELECT COUNT(*) AS n FROM payment_claims WHERE status = 'pending'`),
+    first(c, `SELECT COUNT(*) AS n FROM (SELECT DISTINCT target_type, target_id FROM (${OPEN_REPORTS}))`),
+    first(c, 'SELECT COUNT(*) AS n FROM profiles'),
+    first(c, 'SELECT COUNT(*) AS n FROM users'),
+  ]);
+  // Pro ending within 7 days, or ended in the last 7 days: worth a reminder on WhatsApp.
+  const expiring = await all(c,
+    `${ADMIN_USER} WHERE s.pro_until BETWEEN ? AND ? AND p.user_id IS NOT NULL ORDER BY s.pro_until ASC LIMIT 50`,
+    t - 7 * DAY, t + 7 * DAY);
+  const reports = await all(c, `${OPEN_REPORTS} ORDER BY r.created_at ASC LIMIT 50`);
+  for (const r of reports) {
+    const by = await first(c, 'SELECT name FROM users WHERE id = ?', r.user_id);
+    r.by = by?.name || null;
+    if (r.target_type === 'worker') {
+      r.target = await first(c, `${ADMIN_USER} WHERE u.id = ?`, r.target_id);
+      r.photos = r.target ? await all(c, 'SELECT id, image_key, caption FROM portfolio WHERE user_id = ? ORDER BY created_at DESC LIMIT 30', r.target_id) : [];
+    } else {
+      r.target = await first(c,
+        `SELECT j.id, j.title, j.description, j.status, j.image_key, j.user_id, u.name AS owner_name
+           FROM jobs j JOIN users u ON u.id = j.user_id WHERE j.id = ?`, r.target_id);
+    }
+  }
+  return {
+    stats: { pro: pro.n, month: money.n, monthPayments: money.k, pending: pending.n, reports: reportsOpen.n, workers: workers.n, users: users.n },
+    expiring, reports, now: t,
+  };
+});
+
+route('POST', '/admin/reports/:id/dismiss', async (c) => {
+  requireAdmin(c);
+  const r = await first(c, `${OPEN_REPORTS} AND r.id = ?`, c.params[0]);
+  if (!r) throw new HttpError(404, 'not_found');
+  await run(c, 'INSERT INTO reports_handled(report_id, action, admin_id, handled_at) VALUES(?,?,?,?)', r.id, 'dismissed', c.user.id, nowSec());
+  return { ok: true };
+});
+
+route('POST', '/admin/jobs/:id/remove', async (c) => {
+  requireAdmin(c);
+  const r = await run(c, `UPDATE jobs SET status = 'removed' WHERE id = ?`, c.params[0]);
+  if (!r.meta.changes) throw new HttpError(404, 'not_found');
+  await closeReports(c, 'removed', `r.target_type = 'job' AND r.target_id = ?`, c.params[0]);
+  return { ok: true };
+});
+
+route('DELETE', '/admin/portfolio/:id', async (c) => {
+  requireAdmin(c);
+  const row = await first(c, 'SELECT image_key FROM portfolio WHERE id = ?', c.params[0]);
+  if (!row) throw new HttpError(404, 'not_found');
+  await run(c, 'DELETE FROM portfolio WHERE id = ?', c.params[0]);
+  await deleteImage(c, row.image_key);
+  return { ok: true };
+});
+
+async function adminTarget(c) {
+  const u = await first(c, 'SELECT id FROM users WHERE id = ?', c.params[0]);
+  if (!u) throw new HttpError(404, 'not_found');
+  return u.id;
+}
+
+route('POST', '/admin/users/:id/suspend', async (c) => {
+  requireAdmin(c);
+  const id = await adminTarget(c);
+  if (id === c.user.id) throw new HttpError(403, 'forbidden');
+  const b = await readJson(c.request);
+  const reason = optStr(b.reason, { max: 300 });
+  await c.env.DB.batch([
+    c.env.DB.prepare('INSERT OR IGNORE INTO suspensions(user_id, reason, admin_id, created_at) VALUES(?,?,?,?)').bind(id, reason, c.user.id, nowSec()),
+    c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id),
+    c.env.DB.prepare(`UPDATE jobs SET status = 'removed' WHERE user_id = ? AND status = 'open'`).bind(id),
+  ]);
+  await closeReports(c, 'suspended',
+    `((r.target_type = 'worker' AND r.target_id = ?) OR (r.target_type = 'job' AND r.target_id IN (SELECT id FROM jobs WHERE user_id = ?)))`, id, id);
+  return { ok: true };
+});
+
+route('POST', '/admin/users/:id/unsuspend', async (c) => {
+  requireAdmin(c);
+  const id = await adminTarget(c);
+  await run(c, 'DELETE FROM suspensions WHERE user_id = ?', id);
+  return { ok: true };
+});
+
+route('POST', '/admin/users/:id/verify', async (c) => {
+  requireAdmin(c);
+  const b = await readJson(c.request);
+  const r = await run(c, 'UPDATE profiles SET verified = ? WHERE user_id = ?', b.verified ? 1 : 0, c.params[0]);
+  if (!r.meta.changes) throw new HttpError(404, 'not_found');
+  return { ok: true, verified: Boolean(b.verified) };
+});
+
+// A one-time link, valid 24 hours, that the admin sends on WhatsApp to someone who forgot their password.
+route('POST', '/admin/users/:id/reset-link', async (c) => {
+  requireAdmin(c);
+  const id = await adminTarget(c);
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  const token = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  await c.env.DB.batch([
+    c.env.DB.prepare('DELETE FROM pw_resets WHERE user_id = ? OR expires_at < ?').bind(id, nowSec()),
+    c.env.DB.prepare('INSERT INTO pw_resets(token_hash, user_id, expires_at) VALUES(?,?,?)').bind(await sha256(token), id, nowSec() + DAY),
+  ]);
+  return { url: `${c.url.origin}/#/reset/${token}`, expires: nowSec() + DAY };
+});
+
+route('POST', '/auth/reset', async (c) => {
+  await rateLimit(c, `reset:${c.ip}`, 10, 3600);
+  const b = await readJson(c.request);
+  const token = str(b.token, { min: 20, max: 100 });
+  const password = str(b.password, { min: 8, max: 200, trim: false });
+  const row = await first(c, 'SELECT user_id, expires_at FROM pw_resets WHERE token_hash = ?', await sha256(token));
+  if (!row || row.expires_at < nowSec()) throw new HttpError(400, 'reset_expired');
+  const { hash, salt } = await hashPassword(password);
+  await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE users SET pw_hash = ?, pw_salt = ? WHERE id = ?').bind(hash, salt, row.user_id),
+    c.env.DB.prepare('DELETE FROM pw_resets WHERE user_id = ?').bind(row.user_id),
+    c.env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(row.user_id),
+  ]);
+  return startSession(c, row.user_id);
 });
 
 /* ---------- reports ---------- */
