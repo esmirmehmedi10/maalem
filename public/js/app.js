@@ -237,11 +237,21 @@ function ratingBits(rating, count) {
   return h('span', { class: 'rate' }, `★ ${rating.toFixed(1)} `, h('small', {}, `(${count})`));
 }
 
+function siteBar(nav) {
+  return h('div', { class: 'site-bar' },
+    h('div', { class: 'site-bar-in' },
+      h('a', { class: 'brand', href: '#/', 'aria-label': BRAND }, logoMark(), BRAND),
+      h('div', { class: 'site-tools' },
+        langSwitch(),
+        h('a', { class: 'acct-btn', href: '#/me', 'aria-label': t('nav_me'), 'aria-current': nav === 'me' ? 'page' : null }, icon('user')))));
+}
+
 function page({ nav, head, body }) {
   const navItem = (id, href, label, ic, cls = '') =>
     h('a', { href, class: cls, 'aria-current': nav === id ? 'page' : null },
       cls === 'post' ? h('span', { class: 'plus' }, icon(ic)) : icon(ic), h('span', {}, label));
   return h('div', { class: 'app' },
+    siteBar(nav),
     head,
     h('main', {}, body),
     h('nav', { class: 'nav', 'aria-label': 'Main' },
@@ -337,7 +347,6 @@ async function homeView() {
   const trades = open ? S.config.trades : S.config.trades.slice(0, 8);
 
   const head = h('header', { class: 'top' },
-    h('div', { class: 'top-row' }, h('div', { class: 'brand' }, logoMark(), BRAND), langSwitch()),
     h('div', { class: 'hero' }, h('h1', {}, t('hero')), h('p', {}, t('hero_sub')),
       S.me.user ? null : h('div', { class: 'hero-cta' },
         h('a', { class: 'cta-tile', href: '#/join/worker' }, watermark('worker'), h('span', {}, t('join_worker'))),

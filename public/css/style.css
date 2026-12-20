@@ -74,11 +74,22 @@ h1, h2, h3, p { margin: 0; }
 .top {
   background-color: var(--ink);
   color: var(--white);
-  padding: 14px 16px 22px;
+  padding: 6px 16px 22px;
 }
-.top-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 20px; letter-spacing: 0.01em; }
-.brand svg { width: 30px; height: 30px; }
+/* header present on every page */
+.site-bar { position: sticky; top: 0; z-index: 30; background: var(--ink); color: var(--white); }
+.site-bar-in { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 16px; }
+.site-tools { display: flex; align-items: center; gap: 8px; }
+.acct-btn {
+  width: 40px; height: 40px; border-radius: 10px; background: rgba(255, 255, 255, 0.12); color: var(--white);
+  display: grid; place-items: center; flex: none;
+}
+.acct-btn svg { width: 22px; height: 22px; }
+.acct-btn[aria-current='page'] { background: var(--white); color: var(--ink); }
+.brand { display: flex; min-width: 0; align-items: center; gap: 10px; font-weight: 700; font-size: 20px; letter-spacing: 0.01em; }
+.brand { color: var(--white); }
+.brand svg { width: 30px; height: 30px; flex: none; }
+#list { scroll-margin-top: 64px; }
 .langs { display: flex; gap: 2px; background: rgba(255, 255, 255, 0.12); border-radius: 10px; padding: 3px; }
 .langs button {
   min-width: 40px; height: 34px; border: 0; border-radius: 8px; background: transparent;
@@ -104,7 +115,7 @@ html[lang='ar'] .hero h1 { line-height: 1.4; letter-spacing: 0; }
   transform: translateY(-70%) rotate(45deg); pointer-events: none;
 }
 
-.page-top { background: var(--ink); color: var(--white); padding: 14px 16px; display: flex; align-items: center; gap: 12px; }
+.page-top { background: var(--ink); color: var(--white); padding: 12px 16px 14px; border-top: 1px solid rgba(255, 255, 255, 0.1); display: flex; align-items: center; gap: 12px; }
 .page-top h1 { font-size: 18px; font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .back {
   width: 40px; height: 40px; border: 0; border-radius: 10px; background: rgba(255, 255, 255, 0.12);
